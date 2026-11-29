@@ -1,0 +1,17 @@
+# Local/original game files and archives (never commit these)
+original*
+*.zip
+*.exe
+*.iso
+*.cue
+*.bin
+*.wav
+*.mp3
+*.ttf
+*.woff2
+*.png
+*.webp
+
+# Tooling
+node_modules/
+.env

@@ -1,0 +1,42 @@
+# Cozy Golf — Portable Edition
+
+A single-file, browser-based isometric golf resort designer and golf game.
+
+Design and sculpt a course, place tees/greens/hazards, build resort facilities, then play your own holes or host championships. Everything runs locally from one HTML file.
+
+## Play
+
+Open `index.html` in a modern browser (Chrome or Edge recommended).
+
+On Windows you can also double-click:
+
+- `Play Cozy Golf (App Window).bat`
+
+The launcher opens the game in a clean app-style browser window.
+
+## Features
+
+- Terrain sculpting, fairways, greens, bunkers, water, paths and trees
+- Hole builder with Classic, Dogleg, Island Green and Split Fairway templates
+- Full 3D-style isometric resort with elevation and depth sorting
+- Play mode with clubs, shot shapes, wind, slopes, putting and scoring
+- Resort economy, staff, buildings, tournaments and career progression
+- Random New Resort generator with fresh terrain, holes and clubhouse placement
+- 90° map rotation (button or `M` key), including minimap and hit-testing
+- Mobile-friendly compact layout
+- Save/load to browser storage plus JSON export/import
+- Modern procedural visuals and Web Audio
+
+## Technical
+
+- Single `index.html` (~250 KB)
+- No external images, fonts, audio files or network requests
+- Progressively drawn isometric terrain, buildings, trees and props
+- Procedural sound effects and music via Web Audio
+- No build step or server required
+
+## Notes
+
+This is an independent, modern-style golf resort game. It does not include or load any original SimGolf/EA art, audio, fonts or other assets. It is not affiliated with or endorsed by Electronic Arts.
+
+The game's saved data is stored in the browser under `cozy_golf_save_v1`.

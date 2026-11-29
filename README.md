@@ -28,7 +28,7 @@ The launcher opens the game in a clean app-style browser window.
 - Random New Resort generator with fresh terrain, holes and clubhouse placement
 - 90° map rotation (button or `M` key), including minimap and hit-testing
 - Mobile-friendly compact layout
-- Six named save slots plus an autosave safety copy
+- Six named save slots plus a periodic/on-close autosave safety copy
 - JSON export/import for individual course files
 - Modern procedural visuals and Web Audio
 

@@ -4,7 +4,11 @@ A single-file, browser-based isometric golf resort designer and golf game.
 
 Design and sculpt a course, place tees/greens/hazards, build resort facilities, then play your own holes or host championships. Everything runs locally from one HTML file.
 
-## Play
+## Play online
+
+**https://monav26.github.io/cozy-golf/**
+
+## Play locally
 
 Open `index.html` in a modern browser (Chrome or Edge recommended).
 

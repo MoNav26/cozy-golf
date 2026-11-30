@@ -35,14 +35,14 @@ The launcher opens the game in a clean app-style browser window.
 - Undo/redo (`Ctrl+Z` / `Ctrl+Y` or `Ctrl+Shift+Z`)
 - Right-click terrain tools to delete terrain; right-click terraforming tools to lower land
 - Props can be placed on paths, including trees, benches and path-side items
-- Cross-platform inline SVG icon set (no emoji-font dependence)\n- Dynamic menu sizing that stays inside the viewport at all tested phone/tablet/desktop resolutions\n- Guests ON/OFF visibility setting (economy continues either way)\n- Mobile-friendly compact layout
+- Dedicated touch Pause/Resume button beside speed\n- Cross-platform inline SVG icon set (no emoji-font dependence)\n- Dynamic menu sizing that stays inside the viewport at all tested phone/tablet/desktop resolutions\n- Guests ON/OFF visibility setting (economy continues either way)\n- Mobile-friendly compact layout
 - Six named save slots plus a periodic/on-close autosave safety copy
 - JSON export/import for individual course files
 - Modern procedural visuals and Web Audio
 
 ## Technical
 
-- Single `index.html` (~282 KB)
+- Single `index.html` (~283 KB)
 - No external images, fonts, audio files or network requests
 - Progressively drawn isometric terrain, buildings, trees and props
 - Procedural sound effects and music via Web Audio

@@ -42,7 +42,7 @@ The launcher opens the game in a clean app-style browser window.
 
 ## Technical
 
-- Single `index.html` (~283 KB)
+- Single `index.html` (~284 KB)
 - No external images, fonts, audio files or network requests
 - Progressively drawn isometric terrain, buildings, trees and props
 - Procedural sound effects and music via Web Audio

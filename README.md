@@ -35,14 +35,14 @@ The launcher opens the game in a clean app-style browser window.
 - Undo/redo (`Ctrl+Z` / `Ctrl+Y` or `Ctrl+Shift+Z`)
 - Right-click terrain tools to delete terrain; right-click terraforming tools to lower land
 - Props can be placed on paths, including trees, benches and path-side items
-- Touch roof/facade selection, visible Select label and Done action\n- Player skills to 20/20 and buildings to Level 6\n- World selection cards for buildings and staff with income/wage stats and Upgrade/Sell/Fire\n- Dedicated touch Pause/Resume button beside speed\n- Cross-platform inline SVG icon set (no emoji-font dependence)\n- Dynamic menu sizing that stays inside the viewport at all tested phone/tablet/desktop resolutions\n- Guests ON/OFF visibility setting (economy continues either way)\n- Mobile-friendly compact layout
+- Move existing buildings with undo support\n- Mobile fan-out quick menu and touch Undo/Redo\n- Touch roof/facade selection, visible Select label and Done action\n- Player skills to 20/20 and buildings to Level 6\n- World selection cards for buildings and staff with income/wage stats and Upgrade/Sell/Fire\n- Dedicated touch Pause/Resume button beside speed\n- Cross-platform inline SVG icon set (no emoji-font dependence)\n- Dynamic menu sizing that stays inside the viewport at all tested phone/tablet/desktop resolutions\n- Guests ON/OFF visibility setting (economy continues either way)\n- Mobile-friendly compact layout
 - Six named save slots plus a periodic/on-close autosave safety copy
 - JSON export/import for individual course files
 - Modern procedural visuals and Web Audio
 
 ## Technical
 
-- Single `index.html` (~295 KB)
+- Single `index.html` (~301 KB)
 - No external images, fonts, audio files or network requests
 - Progressively drawn isometric terrain, buildings, trees and props
 - Procedural sound effects and music via Web Audio

@@ -29,7 +29,7 @@ The launcher opens the game in a clean app-style browser window.
 - Course-growth unlocks: buildings and landmark props unlock at course-rating/hole milestones
 - Employee Levels 1–5 and facility Levels 1–3, with paid upgrades that improve output
 - Automatic bridges wherever cart paths cross water, in Stone, Wooden and Rope styles
-- Random New Resort generator: six spaced holes covering all five hole types, with fresh terrain, clubhouse placement and routing
+- Random New Resort generator: six spaced holes covering all five hole types, with fresh terrain, clubhouse placement and routing\n- Blank Resort option for starting from completely clear, ungenerated land
 - 90° map rotation (button or `M` key), including minimap and hit-testing
 - Rotate buildings, benches, bridges and other directional props while placing them (`R` or ↻)
 - Undo/redo (`Ctrl+Z` / `Ctrl+Y` or `Ctrl+Shift+Z`)
@@ -42,7 +42,7 @@ The launcher opens the game in a clean app-style browser window.
 
 ## Technical
 
-- Single `index.html` (~274 KB)
+- Single `index.html` (~276 KB)
 - No external images, fonts, audio files or network requests
 - Progressively drawn isometric terrain, buildings, trees and props
 - Procedural sound effects and music via Web Audio

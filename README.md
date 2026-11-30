@@ -25,7 +25,7 @@ The launcher opens the game in a clean app-style browser window.
 - Full 3D-style isometric resort with elevation and depth sorting
 - Play mode with clubs, shot shapes, wind, slopes, putting and scoring
 - Resort economy, staff, buildings, tournaments and career progression
-- Ten building types with three architectural palettes each (🎨 or `T` while placing)
+- Ten architectural building types with three palettes each (🎨 or `T` while placing), rebuilt from coherent isometric geometry
 - Course-growth unlocks: buildings and landmark props unlock at course-rating/hole milestones
 - Employee Levels 1–5 and facility Levels 1–3, with paid upgrades that improve output
 - Automatic bridges wherever cart paths cross water, in Stone, Wooden and Rope styles
@@ -42,7 +42,7 @@ The launcher opens the game in a clean app-style browser window.
 
 ## Technical
 
-- Single `index.html` (~276 KB)
+- Single `index.html` (~266 KB)
 - No external images, fonts, audio files or network requests
 - Progressively drawn isometric terrain, buildings, trees and props
 - Procedural sound effects and music via Web Audio

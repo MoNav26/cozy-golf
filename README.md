@@ -27,6 +27,10 @@ The launcher opens the game in a clean app-style browser window.
 - Resort economy, staff, buildings, tournaments and career progression
 - Random New Resort generator: six spaced holes covering all five hole types, with fresh terrain, clubhouse placement and routing
 - 90° map rotation (button or `M` key), including minimap and hit-testing
+- Rotate buildings, benches, bridges and other directional props while placing them (`R` or ↻)
+- Undo/redo (`Ctrl+Z` / `Ctrl+Y` or `Ctrl+Shift+Z`)
+- Right-click terrain tools to delete terrain; right-click terraforming tools to lower land
+- Props can be placed on paths, including trees, benches and path-side items
 - Mobile-friendly compact layout
 - Six named save slots plus a periodic/on-close autosave safety copy
 - JSON export/import for individual course files

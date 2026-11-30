@@ -25,7 +25,7 @@ The launcher opens the game in a clean app-style browser window.
 - Full 3D-style isometric resort with elevation and depth sorting
 - Play mode with clubs, shot shapes, wind, slopes, putting and scoring
 - Resort economy, staff, buildings, tournaments and career progression
-- Random New Resort generator with fresh terrain, holes and clubhouse placement
+- Random New Resort generator: six spaced holes covering all five hole types, with fresh terrain, clubhouse placement and routing
 - 90° map rotation (button or `M` key), including minimap and hit-testing
 - Mobile-friendly compact layout
 - Six named save slots plus a periodic/on-close autosave safety copy

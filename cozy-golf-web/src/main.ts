@@ -120,6 +120,7 @@ const expandedStaffIds = new Set<string>();
 const expandedBuildingIds = new Set<string>();
 const collapsedResortGroups = new Set<string>();
 let dockCollapsed = false;
+let dockFocused = false;
 let staffDockFilter: 'all' | StaffRole = 'all';
 const selectedSubcat: Record<ToolCategory, string> = {
   terrain: 'all',
@@ -181,9 +182,68 @@ function syncUiTheme(): void {
   }
   if (typeof state.settings.dockPinned !== 'boolean') {
     const savedPin = readUiPref('cozy_golf_dock_pinned');
-    state.settings.dockPinned = savedPin === '0' ? false : true;
+    state.settings.dockPinned = savedPin === '1';
   }
   appEl.setAttribute('data-theme', state.settings.uiTheme === 'light' ? 'light' : 'dark');
+}
+
+function isDockOpen(): boolean {
+  const pinned = Boolean(state.settings.dockPinned);
+  return (pinned && !dockCollapsed) || (!pinned && dockFocused && !dockCollapsed);
+}
+
+function syncDockOpenDom(): void {
+  const pinned = Boolean(state.settings.dockPinned);
+  const open = !state.playMode.active && isDockOpen();
+  appEl.setAttribute('data-dock-open', open ? '1' : '0');
+  const shell = hudRoot.querySelector('.bottom-dock-shell') as HTMLElement | null;
+  if (!shell) return;
+  shell.classList.toggle('pinned', pinned);
+  shell.classList.toggle('unpinned', !pinned);
+  shell.classList.toggle('focused', dockFocused);
+  shell.classList.toggle('force-collapsed', dockCollapsed);
+  const handle = shell.querySelector('.dock-tab-handle') as HTMLButtonElement | null;
+  if (handle) {
+    handle.title = open ? 'Hide Build Menu (B)' : 'Open Build Menu (B)';
+    handle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  const pinBtn = shell.querySelector('.dock-tab-pin') as HTMLButtonElement | null;
+  if (pinBtn) {
+    pinBtn.classList.toggle('active', pinned);
+    pinBtn.title = pinned ? 'Pinned open — tap to auto-hide (P)' : 'Auto-hide behind tab — tap to pin open (P)';
+  }
+}
+
+function handleToggleDockPin(): void {
+  const next = !state.settings.dockPinned;
+  state.settings.dockPinned = next;
+  dockCollapsed = false;
+  dockFocused = next;
+  if (!next) {
+    const ae = document.activeElement as HTMLElement | null;
+    if (ae && ae.closest('.bottom-dock-shell')) ae.blur();
+  }
+  writeUiPref('cozy_golf_dock_pinned', next ? '1' : '0');
+  audioEngine.playSfx(next ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
+  renderHud();
+  showToast(next ? 'Bottom menu pinned open.' : 'Auto-hide enabled — menu tucks behind tab when unfocused.');
+}
+
+function handleToggleDockCollapse(): void {
+  const pinned = Boolean(state.settings.dockPinned);
+  const currentlyOpen = isDockOpen();
+  if (currentlyOpen) {
+    dockFocused = false;
+    dockCollapsed = pinned;
+    const ae = document.activeElement as HTMLElement | null;
+    if (ae && ae.closest('.bottom-dock-shell')) ae.blur();
+    audioEngine.playSfx('ui_toggle_off', state.settings);
+  } else {
+    dockCollapsed = false;
+    dockFocused = true;
+    audioEngine.playSfx('ui_toggle_on', state.settings);
+  }
+  syncDockOpenDom();
 }
 
 interface ActivePointer {
@@ -427,6 +487,7 @@ function handleRedoAction(): void {
 function resetUiPanelStates(): void {
   hoverToolId = null;
   mobileDrawerOpen = false;
+  dockFocused = false;
   lastHoleListKey = '';
   lastNewsKey = '';
   lastScKey = '';
@@ -686,6 +747,7 @@ window.addEventListener('keydown', (e) => {
       if (subcatDefs && subcatDefs.length > 0) {
         e.preventDefault();
         dockCollapsed = false;
+        dockFocused = true;
         const cur = selectedSubcat[state.selectedCategory] || 'all';
         const idx = subcatDefs.findIndex(([sid]) => sid === cur);
         const step = e.shiftKey ? -1 : 1;
@@ -707,6 +769,7 @@ window.addEventListener('keydown', (e) => {
       const cat = cats[Number(e.key) - 1];
       if (cat) {
         dockCollapsed = false;
+        dockFocused = true;
         state.selectedCategory = cat;
         cancelPlacementModes();
         const activeSub = DOCK_SUBCATS[cat] ? selectedSubcat[cat] || 'all' : 'all';
@@ -743,17 +806,9 @@ window.addEventListener('keydown', (e) => {
       audioEngine.playSfx('ui_tick', state.settings);
       renderHud();
     } else if (lk === 'p') {
-      const next = state.settings.dockPinned === false;
-      state.settings.dockPinned = next;
-      if (next) dockCollapsed = false;
-      writeUiPref('cozy_golf_dock_pinned', next ? '1' : '0');
-      audioEngine.playSfx(next ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
-      renderHud();
-      showToast(next ? 'Bottom menu pinned open.' : 'Bottom menu auto-hides — hover bottom edge to open.');
+      handleToggleDockPin();
     } else if (lk === 'b') {
-      dockCollapsed = !dockCollapsed;
-      audioEngine.playSfx(dockCollapsed ? 'ui_toggle_off' : 'ui_toggle_on', state.settings);
-      renderHud();
+      handleToggleDockCollapse();
     } else if (lk === 'h') {
       drawerCollapsed = !drawerCollapsed;
       audioEngine.playSfx(drawerCollapsed ? 'ui_toggle_off' : 'ui_toggle_on', state.settings);
@@ -1654,14 +1709,6 @@ function renderHud(): void {
   let bottomDock = '';
   if (state.playMode.active) {
     bottomDock = renderPlayDock();
-  } else if (dockCollapsed) {
-    const isPinned = state.settings.dockPinned !== false;
-    bottomDock = `
-      <div class="bottom-dock-pill">
-        <button class="btn btn-primary" data-action="toggle-dock-collapse" title="Expand Bottom Build Menu">▲ Build Dock · ${escapeHtml(state.selectedCategory)}</button>
-        <button class="btn sq-btn-xs ${isPinned ? 'btn-gold' : ''}" data-action="toggle-dock-pin" title="${isPinned ? 'Pinned open (click for auto-hide)' : 'Auto-hide (click to pin open)'}">${SVG_ICONS.pin}</button>
-      </div>
-    `;
   } else {
     const catTools = TOOL_CATALOG.filter((t) => t.cat === state.selectedCategory);
     const subcatDefs = DOCK_SUBCATS[state.selectedCategory];
@@ -1669,7 +1716,26 @@ function renderHud(): void {
     const tools = activeSubcat === 'all' ? catTools : catTools.filter((t) => t.subcat === activeSubcat);
     const isStaffTab = state.selectedCategory === 'staff';
     const desc = getToolDescription(hoverToolId ?? state.selectedTool);
-    const isPinned = state.settings.dockPinned !== false;
+    const isPinned = Boolean(state.settings.dockPinned);
+    const openNow = isDockOpen();
+    const catNames: Record<ToolCategory, string> = {
+      terrain: 'Terrain',
+      holes: 'Holes',
+      sculpt: 'Sculpt',
+      scenery: 'Scenery',
+      buildings: 'Buildings',
+      staff: 'Staff',
+    };
+    const catLabel = catNames[state.selectedCategory] || state.selectedCategory;
+    const toolLabel = isStaffTab
+      ? `Staff (${state.staff.length})`
+      : state.selectedTool === 'select'
+      ? 'Select'
+      : state.selectedTool === 'rotate'
+      ? 'Rotate'
+      : state.selectedTool === 'bulldoze'
+      ? 'Bulldoze'
+      : TOOL_CATALOG.find((t) => t.id === state.selectedTool)?.label ?? 'Select';
     const filteredStaff = state.staff.filter((s) => staffDockFilter === 'all' || s.role === staffDockFilter);
     const subtabsHtml =
       !isStaffTab && subcatDefs
@@ -1764,75 +1830,85 @@ function renderHud(): void {
     `;
 
     bottomDock = `
-      <div class="bottom-dock ${isPinned ? 'pinned' : 'unpinned'}">
-        <div class="dock-top">
-          <div class="cat-tabs">
-            ${(
-              [
-                ['terrain', SVG_ICONS.catTerrain, 'Terrain'],
-                ['holes', SVG_ICONS.catHoles, 'Holes'],
-                ['sculpt', SVG_ICONS.catSculpt, 'Sculpt'],
-                ['scenery', SVG_ICONS.catScenery, 'Scenery'],
-                ['buildings', SVG_ICONS.catBuildings, 'Buildings'],
-                ['staff', SVG_ICONS.catStaff, 'Staff'],
-              ] as const
-            )
-              .map(
-                ([cat, icon, label]) => `
-              <button class="cat-tab sq-tab ${state.selectedCategory === cat ? 'active' : ''}" data-action="cat" data-val="${cat}" title="${label}">
-                ${icon}<span class="cat-label">${label}</span>
-              </button>`
-              )
-              .join('')}
-          </div>
+      <div class="bottom-dock-shell ${isPinned ? 'pinned' : 'unpinned'}${dockFocused ? ' focused' : ''}${dockCollapsed ? ' force-collapsed' : ''}">
+        <div class="dock-tab-bar">
+          <button class="dock-tab-handle" data-action="toggle-dock-collapse" aria-expanded="${openNow ? 'true' : 'false'}" title="${openNow ? 'Hide Build Menu (B)' : 'Open Build Menu (B)'}">
+            <span class="dock-tab-chevron" aria-hidden="true">▲</span>
+            <span class="dock-tab-label">${escapeHtml(catLabel)} · ${escapeHtml(toolLabel)}</span>
+          </button>
+          <button class="dock-tab-pin dock-pin-btn ${isPinned ? 'active' : ''}" data-action="toggle-dock-pin" title="${isPinned ? 'Pinned open — tap to auto-hide (P)' : 'Auto-hide behind tab — tap to pin open (P)'}">
+            ${SVG_ICONS.pin}
+          </button>
+        </div>
+        <div class="dock-collapse-wrap">
+          <div class="bottom-dock">
+            <div class="dock-top">
+              <div class="cat-tabs">
+                ${(
+                  [
+                    ['terrain', SVG_ICONS.catTerrain, 'Terrain'],
+                    ['holes', SVG_ICONS.catHoles, 'Holes'],
+                    ['sculpt', SVG_ICONS.catSculpt, 'Sculpt'],
+                    ['scenery', SVG_ICONS.catScenery, 'Scenery'],
+                    ['buildings', SVG_ICONS.catBuildings, 'Buildings'],
+                    ['staff', SVG_ICONS.catStaff, 'Staff'],
+                  ] as const
+                )
+                  .map(
+                    ([cat, icon, label]) => `
+                  <button class="cat-tab sq-tab ${state.selectedCategory === cat ? 'active' : ''}" data-action="cat" data-val="${cat}" title="${label}">
+                    ${icon}<span class="cat-label">${label}</span>
+                  </button>`
+                  )
+                  .join('')}
+              </div>
 
-          <div class="dock-sep"></div>
+              <div class="dock-sep"></div>
 
-          <div class="controls-strip">
-            <button class="btn sq-btn dock-history-btn" id="btn-dock-undo" data-action="undo" title="Undo (Ctrl+Z)" ${canUndo() ? '' : 'disabled'}>${SVG_ICONS.undo}</button>
-            <button class="btn sq-btn dock-history-btn" id="btn-dock-redo" data-action="redo" title="Redo (Ctrl+Y)" ${canRedo() ? '' : 'disabled'}>${SVG_ICONS.redo}</button>
-            <div class="bar-divider" aria-hidden="true"></div>
-            <button class="btn sq-btn ${state.selectedTool === 'select' ? 'btn-gold' : ''}" data-action="tool" data-val="select" title="Select / Pan & Inspect (V)">${SVG_ICONS.pan}<span class="btn-label-mobile">Select</span></button>
-            <button class="btn sq-btn ${state.selectedTool === 'rotate' ? 'btn-gold' : ''}" data-action="rotate-btn" title="Rotate Placement (R) — Current: ${state.buildingRotation * 90}°">
-              ${SVG_ICONS.rotatePlacement}<span class="sq-badge">${state.buildingRotation * 90}°</span>
-            </button>
-            <button class="btn sq-btn ${state.selectedTool === 'bulldoze' ? 'btn-danger' : ''}" data-action="tool" data-val="bulldoze" title="Clear / Bulldoze (X or Del)">${SVG_ICONS.trash}</button>
-            <button class="btn sq-btn" data-action="cycle-style" title="Building Style ${state.buildingStyle + 1} (T)">${SVG_ICONS.palette}<span class="sq-badge">${state.buildingStyle + 1}</span></button>
-            <div class="seg-group" title="Terrain Brush — square footprint ([ / ])">
-              <button class="seg-btn sq-seg ${state.brushSize === 1 ? 'active' : ''}" data-action="brush" data-val="1" title="Single grid square (1×1)">1×1</button>
-              <button class="seg-btn sq-seg ${state.brushSize === 2 ? 'active' : ''}" data-action="brush" data-val="2" title="3×3 square">3×3</button>
-              <button class="seg-btn sq-seg ${state.brushSize === 3 ? 'active' : ''}" data-action="brush" data-val="3" title="5×5 square">5×5</button>
+              <div class="controls-strip">
+                <button class="btn sq-btn dock-history-btn" id="btn-dock-undo" data-action="undo" title="Undo (Ctrl+Z)" ${canUndo() ? '' : 'disabled'}>${SVG_ICONS.undo}</button>
+                <button class="btn sq-btn dock-history-btn" id="btn-dock-redo" data-action="redo" title="Redo (Ctrl+Y)" ${canRedo() ? '' : 'disabled'}>${SVG_ICONS.redo}</button>
+                <div class="bar-divider" aria-hidden="true"></div>
+                <button class="btn sq-btn ${state.selectedTool === 'select' ? 'btn-gold' : ''}" data-action="tool" data-val="select" title="Select / Pan & Inspect (V)">${SVG_ICONS.pan}<span class="btn-label-mobile">Select</span></button>
+                <button class="btn sq-btn ${state.selectedTool === 'rotate' ? 'btn-gold' : ''}" data-action="rotate-btn" title="Rotate Placement (R) — Current: ${state.buildingRotation * 90}°">
+                  ${SVG_ICONS.rotatePlacement}<span class="sq-badge">${state.buildingRotation * 90}°</span>
+                </button>
+                <button class="btn sq-btn ${state.selectedTool === 'bulldoze' ? 'btn-danger' : ''}" data-action="tool" data-val="bulldoze" title="Clear / Bulldoze (X or Del)">${SVG_ICONS.trash}</button>
+                <button class="btn sq-btn" data-action="cycle-style" title="Building Style ${state.buildingStyle + 1} (T)">${SVG_ICONS.palette}<span class="sq-badge">${state.buildingStyle + 1}</span></button>
+                <div class="seg-group" title="Terrain Brush — square footprint ([ / ])">
+                  <button class="seg-btn sq-seg ${state.brushSize === 1 ? 'active' : ''}" data-action="brush" data-val="1" title="Single grid square (1×1)">1×1</button>
+                  <button class="seg-btn sq-seg ${state.brushSize === 2 ? 'active' : ''}" data-action="brush" data-val="2" title="3×3 square">3×3</button>
+                  <button class="seg-btn sq-seg ${state.brushSize === 3 ? 'active' : ''}" data-action="brush" data-val="3" title="5×5 square">5×5</button>
+                </div>
+              </div>
             </div>
-            <div class="bar-divider" aria-hidden="true"></div>
-            <button class="btn sq-btn ${isPinned ? 'btn-gold' : ''}" data-action="toggle-dock-pin" title="${isPinned ? 'Bottom Dock Pinned (P — click for auto-hide)' : 'Auto-Hide Enabled (P — click to pin open)'}">${SVG_ICONS.pin}</button>
-            <button class="btn sq-btn" data-action="toggle-dock-collapse" title="Collapse Bottom Dock (B)">▾</button>
+
+            ${subtabsHtml}
+
+            <div class="tool-tooltip-bar">
+              <span id="tool-tooltip-text">${isStaffTab ? `Course Staff Roster (${state.staff.length}) — click any employee card to inspect, assign Patrol Area, or upgrade.` : escapeHtml(desc)}</span>
+            </div>
+
+            <div class="tool-strip">
+              ${
+                isStaffTab
+                  ? staffDockHtml
+                  : tools
+                      .map((t) => {
+                        const locked = isToolLocked(state, t.id);
+                        const minCost = Number(t.cost.split('–')[0].replace(/[^0-9]/g, '')) || 0;
+                        const unaffordable = !locked && minCost > 0 && state.economy.cash < minCost;
+                        return `
+                <button class="tool-btn sq-tile ${state.selectedTool === t.id ? 'active' : ''} ${locked ? 'locked' : ''} ${unaffordable ? 'unaffordable' : ''}" data-action="tool" data-val="${t.id}" data-tool-hover="${t.id}" ${locked ? 'aria-disabled="true"' : ''} title="${locked ? getUnlockMessage(t.id) : `${t.label} (${t.cost})`}">
+                  <img class="tool-thumb" src="${proceduralSprites.getToolThumbnailUrl(t.id, state.theme, state.buildingRotation, state.buildingStyle)}" alt="${t.label}" />
+                  <span class="t-name">${escapeHtml(t.label)}</span>
+                  <span class="t-cost">${locked ? '🔒' : t.cost}</span>
+                </button>`;
+                      })
+                      .join('')
+              }
+            </div>
           </div>
-        </div>
-
-        ${subtabsHtml}
-
-        <div class="tool-tooltip-bar">
-          <span id="tool-tooltip-text">${isStaffTab ? `Course Staff Roster (${state.staff.length}) — click any employee card to inspect, assign Patrol Area, or upgrade.` : escapeHtml(desc)}</span>
-        </div>
-
-        <div class="tool-strip">
-          ${
-            isStaffTab
-              ? staffDockHtml
-              : tools
-                  .map((t) => {
-                    const locked = isToolLocked(state, t.id);
-                    const minCost = Number(t.cost.split('–')[0].replace(/[^0-9]/g, '')) || 0;
-                    const unaffordable = !locked && minCost > 0 && state.economy.cash < minCost;
-                    return `
-            <button class="tool-btn sq-tile ${state.selectedTool === t.id ? 'active' : ''} ${locked ? 'locked' : ''} ${unaffordable ? 'unaffordable' : ''}" data-action="tool" data-val="${t.id}" data-tool-hover="${t.id}" ${locked ? 'aria-disabled="true"' : ''} title="${locked ? getUnlockMessage(t.id) : `${t.label} (${t.cost})`}">
-              <img class="tool-thumb" src="${proceduralSprites.getToolThumbnailUrl(t.id, state.theme, state.buildingRotation, state.buildingStyle)}" alt="${t.label}" />
-              <span class="t-name">${escapeHtml(t.label)}</span>
-              <span class="t-cost">${locked ? '🔒' : t.cost}</span>
-            </button>`;
-                  })
-                  .join('')
-          }
         </div>
       </div>
     `;
@@ -1882,6 +1958,19 @@ function renderHud(): void {
   }
 
   updateHudTick();
+  syncDockOpenDom();
+  const dockShell = hudRoot.querySelector('.bottom-dock-shell') as HTMLElement | null;
+  if (dockShell) {
+    dockShell.addEventListener('pointerleave', (ev) => {
+      if (ev.pointerType !== 'mouse' || state.settings.dockPinned) return;
+      const ae = document.activeElement as HTMLElement | null;
+      if (ae && dockShell.contains(ae)) ae.blur();
+      if (dockFocused) {
+        dockFocused = false;
+        syncDockOpenDom();
+      }
+    });
+  }
   const nextDrawer = hudRoot.querySelector('.right-drawer') as HTMLElement | null;
   if (nextDrawer && prevDrawerScroll > 0) nextDrawer.scrollTop = prevDrawerScroll;
   const nextHoleList = document.getElementById('hole-list-body');
@@ -3079,6 +3168,24 @@ document.addEventListener(
         return;
       }
     }
+    if (!state.playMode.active && modal === 'none' && !state.settings.dockPinned) {
+      const inDockShell = Boolean(tgt && tgt.closest('.bottom-dock-shell'));
+      const inTabCtl = Boolean(tgt && tgt.closest('.dock-tab-handle, .dock-tab-pin'));
+      if (!inDockShell) {
+        const ae = document.activeElement as HTMLElement | null;
+        if (ae && ae.closest('.bottom-dock-shell')) ae.blur();
+        if (dockFocused) {
+          dockFocused = false;
+          syncDockOpenDom();
+        }
+      } else if (!inTabCtl) {
+        if (!dockFocused || dockCollapsed) {
+          dockFocused = true;
+          dockCollapsed = false;
+          syncDockOpenDom();
+        }
+      }
+    }
     if (state.uiFanOpen && (!tgt || !tgt.closest('.fan-menu'))) {
       state.uiFanOpen = false;
       renderHud();
@@ -3183,6 +3290,8 @@ document.addEventListener('click', (e) => {
     case 'cat': {
       const cat = val as ToolCategory;
       state.selectedCategory = cat;
+      dockCollapsed = false;
+      dockFocused = true;
       cancelPlacementModes();
       const activeSub = DOCK_SUBCATS[cat] ? selectedSubcat[cat] || 'all' : 'all';
       const first = TOOL_CATALOG.find(
@@ -3197,6 +3306,8 @@ document.addEventListener('click', (e) => {
     case 'subcat': {
       const nextSub = val || 'all';
       selectedSubcat[state.selectedCategory] = nextSub;
+      dockCollapsed = false;
+      dockFocused = true;
       cancelPlacementModes();
       const matching = TOOL_CATALOG.filter(
         (t) => t.cat === state.selectedCategory && (nextSub === 'all' || t.subcat === nextSub)
@@ -3663,6 +3774,7 @@ document.addEventListener('click', (e) => {
         state.selectedStaffId = s.id;
         state.selectedEntityId = null;
         state.selectedTool = 'select';
+        if (!state.settings.dockPinned) dockFocused = false;
         if (modal !== 'none') {
           modal = 'none';
           renderModal();
@@ -3696,6 +3808,7 @@ document.addEventListener('click', (e) => {
         state.selectedStaffId = s.id;
         state.selectedEntityId = null;
         state.selectedTool = 'select';
+        if (!state.settings.dockPinned) dockFocused = false;
         centerCameraOnGrid(s.x, s.y);
         audioEngine.playSfx('ui_select', state.settings);
         renderHud();
@@ -3705,6 +3818,8 @@ document.addEventListener('click', (e) => {
     }
     case 'staff-dock-filter':
       staffDockFilter = (val as 'all' | StaffRole) || 'all';
+      dockCollapsed = false;
+      dockFocused = true;
       audioEngine.playSfx('ui_tick', state.settings);
       renderHud();
       break;
@@ -3717,20 +3832,11 @@ document.addEventListener('click', (e) => {
       if (modal === 'settings') renderModal();
       showToast(state.settings.uiTheme === 'light' ? 'Light Ivory theme enabled.' : 'Dark Emerald theme enabled.');
       break;
-    case 'toggle-dock-pin': {
-      const next = state.settings.dockPinned === false;
-      state.settings.dockPinned = next;
-      if (next) dockCollapsed = false;
-      writeUiPref('cozy_golf_dock_pinned', next ? '1' : '0');
-      audioEngine.playSfx(next ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
-      renderHud();
-      showToast(next ? 'Bottom menu pinned open.' : 'Bottom menu auto-hides — hover bottom edge to open.');
+    case 'toggle-dock-pin':
+      handleToggleDockPin();
       break;
-    }
     case 'toggle-dock-collapse':
-      dockCollapsed = !dockCollapsed;
-      audioEngine.playSfx(dockCollapsed ? 'ui_toggle_off' : 'ui_toggle_on', state.settings);
-      renderHud();
+      handleToggleDockCollapse();
       break;
     case 'cancel-staff-zone':
       state.assigningStaffZoneId = null;
@@ -3841,6 +3947,7 @@ document.addEventListener('click', (e) => {
       } else {
         state.movingBuildingId = val;
         state.selectedTool = 'select';
+        if (!state.settings.dockPinned) dockFocused = false;
         audioEngine.playSfx('ui_click', state.settings);
         showToast('Move mode: tap a new location. Use Cancel to stop.');
       }

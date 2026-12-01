@@ -54,7 +54,7 @@ export function upgradePlayerSkill(state: GameState, key: PlayerSkillKey): { ok:
   }
   prof.skills[key]++;
   prof.skillPoints--;
-  audioEngine.playSfx('tada', state.settings);
+  audioEngine.playSfx('skill_upgrade', state.settings);
   return { ok: true, message: `Upgraded ${key.toUpperCase()} to ${prof.skills[key]}/20!` };
 }
 
@@ -208,14 +208,14 @@ export function setPlayClub(state: GameState, clubIndex: number): void {
   if (!pm.active || pm.phase !== 'aiming') return;
   pm.selectedClubIndex = Math.max(0, Math.min(CLUBS.length - 1, clubIndex));
   setPlayAim(state, pm.aimX, pm.aimY);
-  audioEngine.playSfx('ui_click', state.settings);
+  audioEngine.playSfx('club_select', state.settings);
 }
 
 export function setPlayShotShape(state: GameState, shape: ShotShape): void {
   const pm = state.playMode;
   if (!pm.active || pm.phase !== 'aiming') return;
   pm.shotShape = shape;
-  audioEngine.playSfx('ui_click', state.settings);
+  audioEngine.playSfx('shape_select', state.settings);
 }
 
 export function triggerSwingStep(state: GameState): void {
@@ -226,13 +226,13 @@ export function triggerSwingStep(state: GameState): void {
     pm.phase = 'swing_power';
     pm.swingMeter = 0.05;
     pm.swingDir = 1;
-    audioEngine.playSfx('ui_click', state.settings);
+    audioEngine.playSfx('swing_start', state.settings);
   } else if (pm.phase === 'swing_power') {
     pm.lockedPower = 0.4 + pm.swingMeter * 0.66;
     pm.phase = 'swing_accuracy';
     pm.swingMeter = 0.05;
     pm.swingDir = 1;
-    audioEngine.playSfx('ui_click', state.settings);
+    audioEngine.playSfx('swing_lock_power', state.settings);
   } else if (pm.phase === 'swing_accuracy') {
     const err = (pm.swingMeter - 0.5) * 2.0;
     const sweetHalf = getPlayerSweetSpotHalfWidth(state);
@@ -275,7 +275,7 @@ function executePlayerShot(state: GameState): void {
   });
 
   if (Math.abs(pm.lockedAccuracy) < 0.05 && pm.lockedPower > 0.92 && !club.isPutter) {
-    audioEngine.playSfx('perfect_swing', state.settings);
+    audioEngine.playSfx('perfect_swing', state.settings, { delayMs: 35, priority: 'high' });
   }
 
   pm.strokesOnHole++;
@@ -384,10 +384,22 @@ function completePlayerHole(state: GameState, hole: (typeof state.holes)[number]
     pm.strokesOnHole === 1 ? 150 : diff <= -2 ? 90 : diff === -1 ? 45 : diff === 0 ? 22 : 10;
   if (diff === -1) state.playerProfile.careerBirdies++;
   if (diff <= -2) state.playerProfile.careerEagles++;
+  const prevLvl = state.playerProfile.level;
   awardPlayerXp(state, holeXp, 0);
 
   pm.lastShotSummary = `Hole #${hole.number} Complete: ${scoreWord} (${pm.strokesOnHole} on Par ${hole.ratings.par}) • +${holeXp} Pro XP`;
-  audioEngine.playSfx(diff <= 0 ? 'applause_good' : 'applause_bad', state.settings);
+  const scoreSfx =
+    pm.strokesOnHole === 1 || diff <= -2
+      ? 'score_ace_eagle'
+      : diff === -1
+      ? 'score_birdie'
+      : diff === 0
+      ? 'score_par'
+      : 'score_bogey';
+  audioEngine.playSfx(scoreSfx, state.settings, { delayMs: 320, priority: 'high' });
+  if (state.playerProfile.level > prevLvl) {
+    audioEngine.playSfx('level_up', state.settings, { delayMs: 880, priority: 'high' });
+  }
 
   if (state.tournament.active) {
     for (const c of state.tournament.competitors) {
@@ -419,6 +431,7 @@ export function advanceToNextPlayHole(state: GameState): void {
   if (pm.currentIdx + 1 < pm.holeIndices.length) {
     pm.currentIdx++;
     setupCurrentPlayHole(state);
+    audioEngine.playSfx('next_hole', state.settings);
   } else {
     pm.phase = 'round_complete';
     finishRoundOrTournament(state);
@@ -466,7 +479,10 @@ function finishRoundOrTournament(state: GameState): void {
       prize,
       won: place === 1,
     };
-    audioEngine.playSfx(place <= 2 ? 'tada' : 'applause', state.settings);
+    audioEngine.playSfx(place === 1 ? 'tournament_win' : place <= 3 ? 'tada' : 'applause', state.settings, {
+      delayMs: 360,
+      priority: 'high',
+    });
     addNews(
       state,
       `${def.name} complete! Finished #${place} (${toPar >= 0 ? '+' : ''}${toPar}) — Earned $${prize.toLocaleString()} & +${tXp} XP!`,
@@ -491,7 +507,7 @@ export function exitPlayMode(state: GameState): void {
   state.playMode.active = false;
   state.tournament.active = false;
   state.balls = state.balls.filter((b) => !b.isPlayerBall);
-  audioEngine.playSfx('ui_click', state.settings);
+  audioEngine.playSfx('ui_modal_close', state.settings);
 }
 
 export function getAvailableTournaments() {

@@ -277,15 +277,33 @@ export function launchBall(
     curveAy = ry * phys.aLat;
   }
 
-  if (opts.isPlayerBall || state.balls.length < 3) {
+  if (opts.isPlayerBall) {
     const sfx = isPutt
       ? 'putt'
+      : startTile?.terrain === 'sand'
+      ? 'swing_sand'
       : opts.club.id === 'driver' || opts.club.id === '3wood'
       ? 'drive'
       : opts.club.id === 'pw' || opts.club.id === 'sw'
       ? 'chip'
       : 'iron';
-    audioEngine.playSfx(sfx, state.settings);
+    audioEngine.playSfx(sfx, state.settings, { priority: 'high' });
+  } else if (!state.playMode.active && state.balls.length < 4) {
+    const simSpd = Math.max(1, Number(state.settings.simSpeed) || 1);
+    const sfx = isPutt
+      ? 'putt'
+      : startTile?.terrain === 'sand'
+      ? 'swing_sand'
+      : opts.club.id === 'driver' || opts.club.id === '3wood'
+      ? 'drive'
+      : opts.club.id === 'pw' || opts.club.id === 'sw'
+      ? 'chip'
+      : 'iron';
+    audioEngine.playSfx(sfx, state.settings, {
+      volumeScale: 0.28,
+      priority: 'low',
+      cooldownMs: 650 * simSpd,
+    });
   }
 
   if (startTile && (startTile.terrain === 'fairway' || startTile.terrain === 'green')) {
@@ -376,18 +394,31 @@ function stepBalls(state: GameState, dt: number): void {
 
       const curTile = getTile(state, b.x, b.y);
       if (curTile && Math.hypot(b.x - b.startX, b.y - b.startY) > 1.1) {
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
         if (curTile.buildingId && b.z < 2.4) {
           b.vx *= -0.35;
           b.vy *= -0.35;
           b.vz = Math.min(b.vz, 0.4);
-          if (b.isPlayerBall) audioEngine.playSfx('ball_tree', state.settings);
+          if (b.isPlayerBall && nowMs - (b.lastCollisionSfxAt ?? -1e9) > 200) {
+            b.lastCollisionSfxAt = nowMs;
+            audioEngine.playSfx('ball_building', state.settings);
+          }
         } else if (curTile.prop !== 'none') {
           const obsH = PROP_INFO[curTile.prop].obstacleHeight;
           if (obsH > 0 && b.z < obsH * 0.85) {
             b.vx *= -0.22;
             b.vy *= -0.22;
             b.vz = Math.min(b.vz, 0.5);
-            if (b.isPlayerBall) audioEngine.playSfx('ball_tree', state.settings);
+            if (b.isPlayerBall && nowMs - (b.lastCollisionSfxAt ?? -1e9) > 200) {
+              b.lastCollisionSfxAt = nowMs;
+              const isStone =
+                curTile.prop === 'stone_wall' ||
+                curTile.prop === 'statue' ||
+                curTile.prop === 'fountain' ||
+                curTile.prop === 'ruins' ||
+                curTile.prop === 'lighthouse';
+              audioEngine.playSfx(isStone ? 'ball_stone' : 'ball_tree', state.settings);
+            }
           }
         }
       }
@@ -397,6 +428,7 @@ function stepBalls(state: GameState, dt: number): void {
         const landTile = getTile(state, b.x, b.y);
         if (!landTile) {
           b.oob = true;
+          if (b.isPlayerBall) audioEngine.playSfx('penalty_oob', state.settings);
           const cx = Math.max(1, Math.min(state.mapWidth - 2, b.x));
           const cy = Math.max(1, Math.min(state.mapHeight - 2, b.y));
           const clampedTile = getTile(state, cx, cy);
@@ -415,6 +447,7 @@ function stepBalls(state: GameState, dt: number): void {
           b.phase = 'water';
           vfxEngine.spawnWaterSplash(b.x, b.y);
           if (b.isPlayerBall) audioEngine.playSfx('drop_water', state.settings);
+          else if (!state.playMode.active) audioEngine.playSfx('drop_water', state.settings, { volumeScale: 0.25, priority: 'low', cooldownMs: 1100 });
           continue;
         }
 
@@ -423,7 +456,14 @@ function stepBalls(state: GameState, dt: number): void {
           vfxEngine.spawnSandSplash(b.x, b.y);
         }
         if (b.isPlayerBall) {
-          audioEngine.playSfx(landTile.terrain === 'sand' ? 'drop_sand' : 'drop_fairway', state.settings);
+          const dropKey = landTile.prop.startsWith('bridge') || landTile.terrain === 'path' || landTile.terrain === 'rock' || landTile.terrain === 'retaining_wall'
+            ? 'drop_hard'
+            : landTile.terrain === 'sand'
+            ? 'drop_sand'
+            : landTile.terrain === 'green'
+            ? 'drop_green'
+            : 'drop_fairway';
+          audioEngine.playSfx(dropKey, state.settings);
         }
 
         const spd = Math.hypot(b.vx, b.vy);
@@ -467,6 +507,7 @@ function stepBalls(state: GameState, dt: number): void {
       const tile = getTile(state, b.x, b.y);
       if (!tile) {
         b.oob = true;
+        if (b.isPlayerBall) audioEngine.playSfx('penalty_oob', state.settings);
         const cx = Math.max(1, Math.min(state.mapWidth - 2, b.x));
         const cy = Math.max(1, Math.min(state.mapHeight - 2, b.y));
         const clampedTile = getTile(state, cx, cy);
@@ -539,7 +580,8 @@ function stepBalls(state: GameState, dt: number): void {
           b.vy = 0;
           b.phase = 'holed';
           vfxEngine.spawnHoleCelebration(hole.flagX, hole.flagY, b.isPlayerBall);
-          if (b.isPlayerBall) audioEngine.playSfx('ball_in_hole', state.settings);
+          if (b.isPlayerBall) audioEngine.playSfx('ball_in_hole', state.settings, { priority: 'high' });
+          else if (!state.playMode.active) audioEngine.playSfx('ball_in_hole', state.settings, { volumeScale: 0.25, priority: 'low', cooldownMs: 1200 });
           continue;
         }
       }
@@ -553,6 +595,7 @@ function stepBalls(state: GameState, dt: number): void {
         if (tile.prop === 'ob_stake') {
           b.oob = true;
           vfxEngine.spawnFloatingText(b.x, b.y, 'OB Stake!', '#ff7675');
+          if (b.isPlayerBall) audioEngine.playSfx('penalty_oob', state.settings);
         }
       }
     }
@@ -630,6 +673,10 @@ function stepDayAndEconomy(state: GameState, dt: number): void {
       `Day ${state.economy.day} closed: ${state.economy.todayGolfers} golfers, Net ${net >= 0 ? '+' : '-'}$${Math.abs(net).toLocaleString()}.`,
       net >= 0 ? 'money' : 'warn'
     );
+    audioEngine.playSfx(net >= 0 ? 'day_profit' : 'day_loss', state.settings, {
+      volumeScale: 0.45,
+      priority: 'low',
+    });
 
     state.economy.day++;
     state.economy.todayGreensFees = 0;
@@ -1155,23 +1202,42 @@ function finishHoleForGolfer(state: GameState, g: Golfer, hole: Hole): void {
   g.totalParPlayed += hole.ratings.par;
 
   const diff = g.strokesOnHole - hole.ratings.par;
+  const reactCooldown = 3200 * Math.max(1, Number(state.settings.simSpeed) || 1);
   if (diff <= -2) {
     g.mood = Math.min(100, g.mood + 18);
     g.bubble = { icon: 'birdie', text: 'EAGLE!', ttl: 3.4 };
     vfxEngine.spawnFloatingText(hole.flagX, hole.flagY, 'EAGLE!', '#ffd95a');
-    audioEngine.playSfx(g.gender === 'female' ? 'happy_f' : 'happy_m', state.settings);
+    if (!state.playMode.active) {
+      audioEngine.playSfx(g.gender === 'female' ? 'happy_f' : 'happy_m', state.settings, {
+        volumeScale: 0.36,
+        priority: 'low',
+        cooldownMs: reactCooldown,
+      });
+    }
   } else if (diff === -1) {
     g.mood = Math.min(100, g.mood + 12);
     g.bubble = { icon: 'birdie', text: 'Birdie!', ttl: 3.0 };
     vfxEngine.spawnFloatingText(hole.flagX, hole.flagY, 'BIRDIE!', '#82f09e');
-    if (Math.random() < 0.35) audioEngine.playSfx(g.gender === 'female' ? 'happy_f' : 'happy_m', state.settings);
+    if (!state.playMode.active && Math.random() < 0.35) {
+      audioEngine.playSfx(g.gender === 'female' ? 'happy_f' : 'happy_m', state.settings, {
+        volumeScale: 0.32,
+        priority: 'low',
+        cooldownMs: reactCooldown,
+      });
+    }
   } else if (diff === 0) {
     g.mood = Math.min(100, g.mood + 5);
     g.bubble = { icon: 'happy', text: 'Nice Par!', ttl: 2.4 };
   } else if (diff >= 2) {
     g.mood = Math.max(15, g.mood - 9);
     g.bubble = { icon: 'sad', text: 'Rough hole...', ttl: 2.6 };
-    if (Math.random() < 0.25) audioEngine.playSfx(g.gender === 'female' ? 'sad_f' : 'sad_m', state.settings);
+    if (!state.playMode.active && Math.random() < 0.25) {
+      audioEngine.playSfx(g.gender === 'female' ? 'sad_f' : 'sad_m', state.settings, {
+        volumeScale: 0.3,
+        priority: 'low',
+        cooldownMs: reactCooldown,
+      });
+    }
   } else {
     g.bubble = { icon: 'happy', text: 'Bogey', ttl: 2.0 };
   }

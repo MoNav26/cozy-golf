@@ -1,7 +1,7 @@
 import './style.css';
 import { BIOMES, BUILDING_INFO, CLUBS, getUnlockMessage, isToolLocked, PROP_INFO, TERRAIN_INFO, TOURNAMENTS, YARDS_PER_TILE } from './data/catalog';
 import { originalAssets } from './engine/assetLoader';
-import { audioEngine } from './engine/audioEngine';
+import { audioEngine, type BgmMood } from './engine/audioEngine';
 import {
   applyBuilderTool,
   buyLandParcel,
@@ -251,10 +251,23 @@ function windDirLabel(rad: number): string {
   return dirs[idx];
 }
 
+function getBgmMood(): BgmMood {
+  if (modal === 'welcome') return 'title';
+  if (state.playMode.active) {
+    return state.tournament.active || state.playMode.mode === 'tournament' ? 'tournament' : 'play';
+  }
+  return 'build';
+}
+
+function syncAudioMood(): void {
+  audioEngine.syncMusic(state.theme, state.settings, getBgmMood());
+  audioEngine.updateAmbience(state.theme, state.windSpeed, state.economy.timeOfDay, state.settings);
+}
+
 function applyAssetMode(mode: AssetMode): void {
   state.settings.assetMode = mode;
   appEl.setAttribute('data-mode', resolveVisualMode(state));
-  audioEngine.syncMusic(state.theme, state.settings);
+  syncAudioMood();
   audioEngine.playSfx('ui_click', state.settings);
   renderHud();
   if (modal !== 'none') renderModal();
@@ -373,20 +386,24 @@ function getToolDescription(toolId: ToolId): string {
 
 function handleUndoAction(): void {
   if (!undoState(state)) {
+    audioEngine.playSfx('ui_wrong', state.settings);
     showToast('Nothing to undo.');
     return;
   }
   window.__cozyGolfDirty = true;
+  audioEngine.playSfx('ui_undo', state.settings);
   renderHud();
   showToast('Undo.');
 }
 
 function handleRedoAction(): void {
   if (!redoState(state)) {
+    audioEngine.playSfx('ui_wrong', state.settings);
     showToast('Nothing to redo.');
     return;
   }
   window.__cozyGolfDirty = true;
+  audioEngine.playSfx('ui_redo', state.settings);
   renderHud();
   showToast('Redo.');
 }
@@ -401,27 +418,35 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (modal !== 'none') {
       modal = 'none';
+      audioEngine.playSfx('ui_modal_close', state.settings);
+      syncAudioMood();
       renderModal();
     } else if (state.assigningStaffZoneId) {
       state.assigningStaffZoneId = null;
+      audioEngine.playSfx('ui_cancel', state.settings);
       showToast('Patrol area assignment cancelled.');
       renderHud();
     } else if (state.movingBuildingId) {
       state.movingBuildingId = null;
+      audioEngine.playSfx('ui_cancel', state.settings);
       showToast('Move cancelled.');
       renderHud();
     } else if (state.selectedEntityId || state.selectedStaffId) {
       state.selectedEntityId = null;
       state.selectedStaffId = null;
+      audioEngine.playSfx('ui_cancel', state.settings);
       renderHud();
     } else if (state.uiFanOpen) {
       state.uiFanOpen = false;
+      audioEngine.playSfx('ui_toggle_off', state.settings);
       renderHud();
     } else if (state.pendingTee) {
       state.pendingTee = null;
+      audioEngine.playSfx('ui_cancel', state.settings);
       showToast('Cancelled hole placement.');
     } else {
       state.selectedTool = 'select';
+      audioEngine.playSfx('ui_click', state.settings);
       renderHud();
     }
     return;
@@ -434,7 +459,7 @@ window.addEventListener('keydown', (e) => {
         e.preventDefault();
         state.pendingTee = null;
         modal = 'save';
-        audioEngine.playSfx('ui_click', state.settings);
+        audioEngine.playSfx('ui_modal_open', state.settings);
         renderModal();
         return;
       }
@@ -465,9 +490,11 @@ window.addEventListener('keydown', (e) => {
         e.preventDefault();
         if (state.settings.simSpeed === 0) {
           state.settings.simSpeed = state.settings.lastSimSpeed || 1;
+          audioEngine.playSfx('ui_toggle_on', state.settings);
         } else {
           state.settings.lastSimSpeed = state.settings.simSpeed as 1 | 2 | 3;
           state.settings.simSpeed = 0;
+          audioEngine.playSfx('ui_toggle_off', state.settings);
         }
         renderHud();
       }
@@ -489,11 +516,13 @@ window.addEventListener('keydown', (e) => {
     } else if (lk === 'm') {
       state.settings.mapRotation = (((state.settings.mapRotation || 0) + 1) % 4) as 0 | 1 | 2 | 3;
       centerCameraOnGrid(state.mapWidth / 2, state.mapHeight / 2);
+      audioEngine.playSfx('ui_rotate', state.settings);
       renderHud();
       showToast(`Map rotated ${state.settings.mapRotation * 90}°.`);
       return;
     } else if (lk === 'g') {
       state.settings.showGrid = !state.settings.showGrid;
+      audioEngine.playSfx(state.settings.showGrid ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
       renderHud();
       return;
     } else if (lk === 'f') {
@@ -504,6 +533,7 @@ window.addEventListener('keydown', (e) => {
       state.settings.uiTheme = state.settings.uiTheme === 'light' ? 'dark' : 'light';
       writeUiPref('cozy_golf_ui_theme', state.settings.uiTheme);
       syncUiTheme();
+      audioEngine.playSfx(state.settings.uiTheme === 'light' ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
       renderHud();
       showToast(state.settings.uiTheme === 'light' ? 'Light Ivory theme enabled.' : 'Dark Emerald theme enabled.');
       return;
@@ -511,7 +541,7 @@ window.addEventListener('keydown', (e) => {
       e.preventDefault();
       state.pendingTee = null;
       modal = 'settings';
-      audioEngine.playSfx('ui_click', state.settings);
+      audioEngine.playSfx('ui_modal_open', state.settings);
       renderModal();
       return;
     }
@@ -575,15 +605,16 @@ window.addEventListener('keydown', (e) => {
       triggerRotateAction();
     } else if (lk === 't') {
       state.buildingStyle = (state.buildingStyle + 1) % 3;
+      audioEngine.playSfx('ui_tick', state.settings);
       showToast(`Building style ${state.buildingStyle + 1} selected.`);
       renderHud();
     } else if (e.key === '[') {
       state.brushSize = Math.max(1, state.brushSize - 1) as 1 | 2 | 3;
-      audioEngine.playSfx('ui_click', state.settings);
+      audioEngine.playSfx('ui_tick', state.settings);
       renderHud();
     } else if (e.key === ']') {
       state.brushSize = Math.min(3, state.brushSize + 1) as 1 | 2 | 3;
-      audioEngine.playSfx('ui_click', state.settings);
+      audioEngine.playSfx('ui_tick', state.settings);
       renderHud();
     } else if (e.key === 'Tab') {
       const subcatDefs = DOCK_SUBCATS[state.selectedCategory];
@@ -603,7 +634,7 @@ window.addEventListener('keydown', (e) => {
           const first = matching.find((t) => !isToolLocked(state, t.id)) || matching[0];
           if (first) state.selectedTool = first.id;
         }
-        audioEngine.playSfx('ui_click', state.settings);
+        audioEngine.playSfx('ui_tick', state.settings);
         renderHud();
       }
     } else if (['1', '2', '3', '4', '5', '6'].includes(e.key)) {
@@ -625,9 +656,11 @@ window.addEventListener('keydown', (e) => {
     } else if (e.key === '0') {
       if (state.settings.simSpeed === 0) {
         state.settings.simSpeed = state.settings.lastSimSpeed || 1;
+        audioEngine.playSfx('ui_toggle_on', state.settings);
       } else {
         state.settings.lastSimSpeed = state.settings.simSpeed as 1 | 2 | 3;
         state.settings.simSpeed = 0;
+        audioEngine.playSfx('ui_toggle_off', state.settings);
       }
       renderHud();
     } else if (e.key === '.' || e.key === '>') {
@@ -635,28 +668,30 @@ window.addEventListener('keydown', (e) => {
       const nxt = Math.min(3, cur + 1) as 0 | 1 | 2 | 3;
       state.settings.simSpeed = nxt;
       if (nxt > 0) state.settings.lastSimSpeed = nxt as 1 | 2 | 3;
-      audioEngine.playSfx('ui_click', state.settings);
+      audioEngine.playSfx('ui_tick', state.settings);
       renderHud();
     } else if (e.key === ',' || e.key === '<') {
       const cur = state.settings.simSpeed;
       const nxt = Math.max(0, cur - 1) as 0 | 1 | 2 | 3;
       state.settings.simSpeed = nxt;
       if (nxt > 0) state.settings.lastSimSpeed = nxt as 1 | 2 | 3;
-      audioEngine.playSfx('ui_click', state.settings);
+      audioEngine.playSfx('ui_tick', state.settings);
       renderHud();
     } else if (lk === 'p') {
       const next = state.settings.dockPinned === false;
       state.settings.dockPinned = next;
       if (next) dockCollapsed = false;
       writeUiPref('cozy_golf_dock_pinned', next ? '1' : '0');
+      audioEngine.playSfx(next ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
       renderHud();
       showToast(next ? 'Bottom menu pinned open.' : 'Bottom menu auto-hides — hover bottom edge to open.');
     } else if (lk === 'b') {
       dockCollapsed = !dockCollapsed;
+      audioEngine.playSfx(dockCollapsed ? 'ui_toggle_off' : 'ui_toggle_on', state.settings);
       renderHud();
     } else if (lk === 'h') {
       drawerCollapsed = !drawerCollapsed;
-      audioEngine.playSfx('ui_click', state.settings);
+      audioEngine.playSfx(drawerCollapsed ? 'ui_toggle_off' : 'ui_toggle_on', state.settings);
       renderHud();
     } else if (lk === 'u') {
       if (state.selectedEntityId) {
@@ -682,32 +717,37 @@ window.addEventListener('keydown', (e) => {
       if (state.selectedEntityId) {
         state.movingBuildingId = state.movingBuildingId === state.selectedEntityId ? null : state.selectedEntityId;
         state.selectedTool = 'select';
+        audioEngine.playSfx('ui_click', state.settings);
         renderHud();
       } else if (state.selectedStaffId) {
         state.assigningStaffZoneId =
           state.assigningStaffZoneId === state.selectedStaffId ? null : state.selectedStaffId;
         state.selectedTool = 'select';
+        audioEngine.playSfx('ui_click', state.settings);
         renderHud();
       }
     } else if (lk === 'j') {
       state.pendingTee = null;
       modal = 'resort';
-      audioEngine.playSfx('ui_click', state.settings);
+      audioEngine.playSfx('ui_modal_open', state.settings);
       renderModal();
     } else if (lk === 'k') {
       state.pendingTee = null;
       modal = 'skills';
-      audioEngine.playSfx('ui_click', state.settings);
+      audioEngine.playSfx('ui_modal_open', state.settings);
       renderModal();
     } else if (lk === 'o') {
       state.pendingTee = null;
       modal = 'tournaments';
-      audioEngine.playSfx('ui_click', state.settings);
+      audioEngine.playSfx('ui_modal_open', state.settings);
       renderModal();
     } else if (lk === 'i') {
       const res = startPlayMode(state, 'full_round');
       if (!res.ok && res.message) showToast(res.message);
-      else if (state.holes[0]) centerCameraOnGrid(state.holes[0].teeX, state.holes[0].teeY);
+      else if (state.holes[0]) {
+        centerCameraOnGrid(state.holes[0].teeX, state.holes[0].teeY);
+        syncAudioMood();
+      }
       renderHud();
     }
   } else {
@@ -720,7 +760,7 @@ window.addEventListener('keydown', (e) => {
     ) {
       e.preventDefault();
       modal = 'none';
-      audioEngine.playSfx('ui_click', state.settings);
+      audioEngine.playSfx('ui_modal_close', state.settings);
       renderModal();
     }
   }
@@ -731,14 +771,14 @@ window.addEventListener('blur', () => keysHeld.clear());
 function triggerRotateAction(): void {
   if (state.selectedTool.startsWith('prop_')) {
     state.buildingRotation = ((state.buildingRotation + 1) % 4) as 0 | 1 | 2 | 3;
-    audioEngine.playSfx('ui_click', state.settings);
+    audioEngine.playSfx('ui_rotate', state.settings);
     showToast(`Placement facing: ${state.buildingRotation * 90}°`);
     renderHud();
     return;
   }
   if (state.selectedTool.startsWith('bldg_')) {
     state.buildingRotation = ((state.buildingRotation + 1) % 4) as 0 | 1 | 2 | 3;
-    audioEngine.playSfx('ui_click', state.settings);
+    audioEngine.playSfx('ui_rotate', state.settings);
     showToast(`Building facing: ${state.buildingRotation * 90}°`);
     renderHud();
     return;
@@ -750,14 +790,14 @@ function triggerRotateAction(): void {
       b.rotation = (((b.rotation ?? 0) + 1) % 4) as 0 | 1 | 2 | 3;
       pushUndoSnapshot(snap);
       window.__cozyGolfDirty = true;
-      audioEngine.playSfx('ui_click', state.settings);
+      audioEngine.playSfx('ui_rotate', state.settings);
       showToast(`Rotated ${BUILDING_INFO[b.type].label} (${b.rotation * 90}°).`);
       renderHud();
       return;
     }
   }
   state.selectedTool = 'rotate';
-  audioEngine.playSfx('ui_click', state.settings);
+  audioEngine.playSfx('ui_rotate', state.settings);
   showToast('Rotate Tool active — tap or click any building to rotate it 90°!');
   renderHud();
 }
@@ -1079,6 +1119,7 @@ function handlePointerFinish(e: PointerEvent): void {
           state.selectedStaffId = hit.id;
           state.selectedEntityId = null;
         }
+        audioEngine.playSfx('ui_select', state.settings);
         showToast(`${hit.name} selected.`);
         updateHudTick();
         renderHud();
@@ -1108,6 +1149,7 @@ function handlePointerFinish(e: PointerEvent): void {
           state.selectedStaffId = hit.id;
           state.selectedEntityId = null;
         }
+        audioEngine.playSfx('ui_select', state.settings);
         showToast(`${hit.name} selected.`);
         updateHudTick();
         renderHud();
@@ -1910,6 +1952,7 @@ function updateHudTick(): void {
     }
   }
   setText('staff-count-inline', String(state.staff.length));
+  audioEngine.updateAmbience(state.theme, state.windSpeed, state.economy.timeOfDay, state.settings);
 
   if (state.playMode.active) {
     const pm = state.playMode;
@@ -2210,6 +2253,10 @@ function renderModal(): void {
             <div class="setting-row">
               <span data-label="music-vol">Music Volume (${Math.round(s.musicVolume * 100)}%)</span>
               <input type="range" min="0" max="100" value="${Math.round(s.musicVolume * 100)}" data-input="music-vol" />
+            </div>
+            <div class="setting-row">
+              <span data-label="amb-vol">Nature Ambience (${Math.round((s.ambientVolume ?? 0.45) * 100)}%)</span>
+              <input type="range" min="0" max="100" value="${Math.round((s.ambientVolume ?? 0.45) * 100)}" data-input="amb-vol" />
             </div>
             <div class="setting-row mobile-speed-setting" style="border-bottom:none">
               <span>Simulation Speed</span>
@@ -2857,6 +2904,8 @@ document.addEventListener('click', (e) => {
   if (action === 'backdrop-close') {
     if (e.target === el) {
       modal = 'none';
+      audioEngine.playSfx('ui_modal_close', state.settings);
+      syncAudioMood();
       renderModal();
     }
     return;
@@ -2869,20 +2918,20 @@ document.addEventListener('click', (e) => {
     case 'vis-override':
       state.settings.visualModeOverride = val as AssetMode | 'auto';
       appEl.setAttribute('data-mode', resolveVisualMode(state));
-      audioEngine.playSfx('ui_click', state.settings);
+      audioEngine.playSfx('ui_tick', state.settings);
       renderHud();
       renderModal();
       break;
     case 'aud-override':
       state.settings.audioModeOverride = val as AssetMode | 'auto';
-      audioEngine.syncMusic(state.theme, state.settings);
-      audioEngine.playSfx('ui_click', state.settings);
+      syncAudioMood();
+      audioEngine.playSfx('ui_tick', state.settings);
       renderModal();
       break;
     case 'rotate-map': {
       const nextRot = ((Number(state.settings.mapRotation) + 1) % 4) as 0 | 1 | 2 | 3;
       state.settings.mapRotation = nextRot;
-      audioEngine.playSfx('ui_click', state.settings);
+      audioEngine.playSfx('ui_rotate', state.settings);
       centerCameraOnGrid(state.mapWidth / 2, state.mapHeight / 2);
       renderHud();
       if (modal === 'settings') renderModal();
@@ -2987,7 +3036,7 @@ document.addEventListener('click', (e) => {
     case 'open-modal':
       state.pendingTee = null;
       modal = val as ModalId;
-      audioEngine.playSfx('ui_click', state.settings);
+      audioEngine.playSfx('ui_modal_open', state.settings);
       renderModal();
       break;
     case 'undo':
@@ -3000,20 +3049,20 @@ document.addEventListener('click', (e) => {
       break;
     case 'title-screen':
       modal = 'welcome';
-      audioEngine.syncMusic(state.theme, state.settings);
-      audioEngine.playSfx('ui_click', state.settings);
+      syncAudioMood();
+      audioEngine.playSfx('ui_modal_open', state.settings);
       renderModal();
       break;
     case 'close-modal':
       modal = 'none';
-      audioEngine.syncMusic(state.theme, state.settings);
-      audioEngine.playSfx('ui_click', state.settings);
+      syncAudioMood();
+      audioEngine.playSfx('ui_modal_close', state.settings);
       renderModal();
       break;
     case 'welcome-play': {
       const res = startPlayMode(state, 'full_round');
       modal = 'none';
-      audioEngine.syncMusic(state.theme, state.settings);
+      syncAudioMood();
       renderModal();
       if (res.ok && state.holes[0]) {
         centerCameraOnGrid(state.holes[0].teeX, state.holes[0].teeY);
@@ -3027,6 +3076,7 @@ document.addEventListener('click', (e) => {
       if (!res.ok && res.message) showToast(res.message);
       else if (state.holes[0]) {
         centerCameraOnGrid(state.holes[0].teeX, state.holes[0].teeY);
+        syncAudioMood();
         showToast('Play Mode! Click the map to aim, pick club & shot shape, then hit SWING!');
       }
       renderHud();
@@ -3038,6 +3088,7 @@ document.addEventListener('click', (e) => {
       const res = startPlayMode(state, 'single_hole', idx);
       if (res.ok && state.holes[idx]) {
         centerCameraOnGrid(state.holes[idx].teeX, state.holes[idx].teeY);
+        syncAudioMood();
         showToast(`Playing Hole #${state.holes[idx].number}!`);
       }
       renderHud();
@@ -3045,6 +3096,7 @@ document.addEventListener('click', (e) => {
     }
     case 'exit-play':
       exitPlayMode(state);
+      syncAudioMood();
       renderHud();
       break;
     case 'focus-hole': {
@@ -3060,6 +3112,7 @@ document.addEventListener('click', (e) => {
     case 'sort-holes': {
       holeSortMode = (val as HoleSortMode) || 'order';
       lastHoleListKey = '';
+      audioEngine.playSfx('ui_tick', state.settings);
       renderHud();
       break;
     }
@@ -3071,6 +3124,7 @@ document.addEventListener('click', (e) => {
         expandedHoleIds.add(val);
       }
       lastHoleListKey = '';
+      audioEngine.playSfx('ui_tick', state.settings);
       updateHudTick();
       break;
     }
@@ -3185,6 +3239,7 @@ document.addEventListener('click', (e) => {
         modal = 'none';
         renderModal();
         if (state.holes[0]) centerCameraOnGrid(state.holes[0].teeX, state.holes[0].teeY);
+        syncAudioMood();
         showToast(`${def.name} has begun — good luck!`);
         renderHud();
       }
@@ -3228,7 +3283,7 @@ document.addEventListener('click', (e) => {
       for (const s of targets) {
         const cost = getStaffUpgradeCost(s.role, s.level || 1);
         if (state.economy.cash < cost) break;
-        const res = upgradeStaff(state, s.id);
+        const res = upgradeStaff(state, s.id, true);
         if (res.ok) {
           count++;
           spent += cost;
@@ -3237,8 +3292,10 @@ document.addEventListener('click', (e) => {
       if (count > 0) {
         pushUndoSnapshot(snap);
         window.__cozyGolfDirty = true;
+        audioEngine.playSfx('upgrade_staff', state.settings);
         showToast(`Upgraded ${count} staff member${count === 1 ? '' : 's'} for $${spent.toLocaleString()}!`);
       } else {
+        audioEngine.playSfx('ui_wrong', state.settings);
         showToast('Not enough funds to upgrade staff.');
       }
       updateHudTick();
@@ -3270,7 +3327,7 @@ document.addEventListener('click', (e) => {
       for (const b of targets) {
         const cost = getBuildingUpgradeCost(b.type, b.level || 1);
         if (state.economy.cash < cost) break;
-        const res = upgradeBuilding(state, b.id);
+        const res = upgradeBuilding(state, b.id, true);
         if (res.ok) {
           count++;
           spent += cost;
@@ -3279,8 +3336,10 @@ document.addEventListener('click', (e) => {
       if (count > 0) {
         pushUndoSnapshot(snap);
         window.__cozyGolfDirty = true;
+        audioEngine.playSfx('upgrade_building', state.settings);
         showToast(`Upgraded ${count} facilit${count === 1 ? 'y' : 'ies'} for $${spent.toLocaleString()}!`);
       } else {
+        audioEngine.playSfx('ui_wrong', state.settings);
         showToast('Not enough funds to upgrade facilities.');
       }
       updateHudTick();
@@ -3406,6 +3465,7 @@ document.addEventListener('click', (e) => {
         state.selectedEntityId = null;
         state.selectedTool = 'select';
         centerCameraOnGrid(s.x, s.y);
+        audioEngine.playSfx('ui_select', state.settings);
         renderHud();
         showToast(`${s.name} (${getStaffRoleLabel(s.role)}) selected.`);
       }
@@ -3413,12 +3473,14 @@ document.addEventListener('click', (e) => {
     }
     case 'staff-dock-filter':
       staffDockFilter = (val as 'all' | StaffRole) || 'all';
+      audioEngine.playSfx('ui_tick', state.settings);
       renderHud();
       break;
     case 'toggle-ui-theme':
       state.settings.uiTheme = state.settings.uiTheme === 'light' ? 'dark' : 'light';
       writeUiPref('cozy_golf_ui_theme', state.settings.uiTheme);
       syncUiTheme();
+      audioEngine.playSfx(state.settings.uiTheme === 'light' ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
       renderHud();
       if (modal === 'settings') renderModal();
       showToast(state.settings.uiTheme === 'light' ? 'Light Ivory theme enabled.' : 'Dark Emerald theme enabled.');
@@ -3428,16 +3490,19 @@ document.addEventListener('click', (e) => {
       state.settings.dockPinned = next;
       if (next) dockCollapsed = false;
       writeUiPref('cozy_golf_dock_pinned', next ? '1' : '0');
+      audioEngine.playSfx(next ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
       renderHud();
       showToast(next ? 'Bottom menu pinned open.' : 'Bottom menu auto-hides — hover bottom edge to open.');
       break;
     }
     case 'toggle-dock-collapse':
       dockCollapsed = !dockCollapsed;
+      audioEngine.playSfx(dockCollapsed ? 'ui_toggle_off' : 'ui_toggle_on', state.settings);
       renderHud();
       break;
     case 'cancel-staff-zone':
       state.assigningStaffZoneId = null;
+      audioEngine.playSfx('ui_cancel', state.settings);
       showToast('Patrol area assignment cancelled.');
       renderHud();
       break;
@@ -3504,7 +3569,8 @@ document.addEventListener('click', (e) => {
       break;
     case 'toggle-mute':
       state.settings.muted = !state.settings.muted;
-      audioEngine.syncMusic(state.theme, state.settings);
+      syncAudioMood();
+      if (!state.settings.muted) audioEngine.playSfx('ui_toggle_on', state.settings);
       renderHud();
       if (modal === 'settings') renderModal();
       break;
@@ -3517,7 +3583,7 @@ document.addEventListener('click', (e) => {
           state.settings.simSpeed = 0;
         }
         showToast(state.settings.simSpeed === 0 ? 'Simulation paused.' : 'Simulation resumed.');
-        audioEngine.playSfx('ui_click', state.settings);
+        audioEngine.playSfx(state.settings.simSpeed === 0 ? 'ui_toggle_off' : 'ui_toggle_on', state.settings);
         renderHud();
         if (modal === 'settings') renderModal();
       }
@@ -3526,25 +3592,30 @@ document.addEventListener('click', (e) => {
       state.selectedEntityId = null;
       state.selectedStaffId = null;
       state.movingBuildingId = null;
+      audioEngine.playSfx('ui_cancel', state.settings);
       renderHud();
       break;
     case 'toggle-fan':
       state.uiFanOpen = !state.uiFanOpen;
+      audioEngine.playSfx(state.uiFanOpen ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
       renderHud();
       break;
     case 'move-building':
       if (state.movingBuildingId === val) {
         state.movingBuildingId = null;
+        audioEngine.playSfx('ui_cancel', state.settings);
         showToast('Move cancelled.');
       } else {
         state.movingBuildingId = val;
         state.selectedTool = 'select';
+        audioEngine.playSfx('ui_click', state.settings);
         showToast('Move mode: tap a new location. Use Cancel to stop.');
       }
       renderHud();
       break;
     case 'cancel-move':
       state.movingBuildingId = null;
+      audioEngine.playSfx('ui_cancel', state.settings);
       showToast('Move cancelled.');
       renderHud();
       break;
@@ -3555,7 +3626,7 @@ document.addEventListener('click', (e) => {
         b.rotation = (((b.rotation ?? 0) + 1) % 4) as 0 | 1 | 2 | 3;
         pushUndoSnapshot(snap);
         window.__cozyGolfDirty = true;
-        audioEngine.playSfx('ui_click', state.settings);
+        audioEngine.playSfx('ui_rotate', state.settings);
         showToast(`${BUILDING_INFO[b.type].label} rotated ${b.rotation * 90}°.`);
         updateHudTick();
         renderHud();
@@ -3588,43 +3659,54 @@ document.addEventListener('click', (e) => {
     }
     case 'toggle-grid':
       state.settings.showGrid = !state.settings.showGrid;
+      audioEngine.playSfx(state.settings.showGrid ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
       renderModal();
       break;
     case 'toggle-lines':
       state.settings.showHoleLines = !state.settings.showHoleLines;
+      audioEngine.playSfx(state.settings.showHoleLines ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
       renderModal();
       break;
     case 'toggle-bubbles':
       state.settings.showBubbles = !state.settings.showBubbles;
+      audioEngine.playSfx(state.settings.showBubbles ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
       renderModal();
       break;
     case 'toggle-guests':
       state.settings.showGuests = state.settings.showGuests === false;
+      audioEngine.playSfx(state.settings.showGuests ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
       showToast(`Guests ${state.settings.showGuests ? 'shown' : 'hidden'}.`);
       renderModal();
       renderHud();
       break;
     case 'save-local':
-      if (state.playMode.active) showToast('Finish or exit the current round before saving the resort.');
-      else {
+      if (state.playMode.active) {
+        audioEngine.playSfx('ui_wrong', state.settings);
+        showToast('Finish or exit the current round before saving the resort.');
+      } else {
         modal = 'save';
+        audioEngine.playSfx('ui_modal_open', state.settings);
         renderModal();
       }
       break;
     case 'load-local':
       if (state.playMode.active) {
+        audioEngine.playSfx('ui_wrong', state.settings);
         showToast('Finish or exit the current round before loading.');
         break;
       }
       if (hasAnySave()) {
         modal = 'load';
+        audioEngine.playSfx('ui_modal_open', state.settings);
         renderModal();
       } else {
+        audioEngine.playSfx('ui_wrong', state.settings);
         showToast('No saved resorts found.');
       }
       break;
     case 'save-slot': {
       if (state.playMode.active) {
+        audioEngine.playSfx('ui_wrong', state.settings);
         showToast('Finish or exit the current round before saving the resort.');
         break;
       }
@@ -3632,18 +3714,20 @@ document.addEventListener('click', (e) => {
       if (!Number.isInteger(slot) || slot < 1 || slot > MAX_SAVE_SLOTS) break;
       if (saveToSlot(slot, serializeState(state))) {
         window.__cozyGolfDirty = false;
-        audioEngine.playSfx('cash', state.settings);
+        audioEngine.playSfx('ui_save', state.settings);
         modal = 'none';
         renderModal();
         renderHud();
         showToast(`Saved resort to Slot ${slot}.`);
       } else {
+        audioEngine.playSfx('ui_wrong', state.settings);
         showToast('Could not write browser storage — kept in memory only.');
       }
       break;
     }
     case 'load-slot': {
       if (state.playMode.active) {
+        audioEngine.playSfx('ui_wrong', state.settings);
         showToast('Finish or exit the current round before loading.');
         break;
       }
@@ -3652,6 +3736,7 @@ document.addEventListener('click', (e) => {
       const raw = readSlotRaw(slot);
       const loaded = raw ? deserializeState(raw) : null;
       if (!loaded) {
+        audioEngine.playSfx('ui_wrong', state.settings);
         showToast('That save slot is empty or invalid.');
         break;
       }
@@ -3662,12 +3747,14 @@ document.addEventListener('click', (e) => {
       const slot = Number(val);
       if (!Number.isInteger(slot) || slot < 1 || slot > MAX_SAVE_SLOTS) break;
       deleteSlot(slot);
+      audioEngine.playSfx('clear_turf', state.settings);
       renderModal();
       showToast(`Deleted Slot ${slot}.`);
       break;
     }
     case 'load-autosave': {
       if (state.playMode.active) {
+        audioEngine.playSfx('ui_wrong', state.settings);
         showToast('Finish or exit the current round before loading.');
         break;
       }
@@ -3675,6 +3762,7 @@ document.addEventListener('click', (e) => {
       const raw = readAutosaveRaw();
       const loaded = raw ? deserializeState(raw) : null;
       if (!loaded) {
+        audioEngine.playSfx('ui_wrong', state.settings);
         showToast('No autosave found.');
         break;
       }
@@ -3683,6 +3771,7 @@ document.addEventListener('click', (e) => {
     }
     case 'delete-autosave':
       deleteAutosave();
+      audioEngine.playSfx('clear_turf', state.settings);
       renderModal();
       showToast('Deleted autosave.');
       break;
@@ -3694,6 +3783,7 @@ document.addEventListener('click', (e) => {
       a.download = `${state.courseName.toLowerCase().replace(/\s+/g, '_')}.cozy-golf.json`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+      audioEngine.playSfx('ui_save', state.settings);
       showToast('Exported course JSON!');
       break;
     }
@@ -3757,7 +3847,8 @@ document.addEventListener('click', (e) => {
       needsModalBgRender = true;
       lastAutosaveDay = state.economy.day;
       window.__cozyGolfDirty = true;
-      audioEngine.syncMusic(state.theme, state.settings);
+      audioEngine.playSfx('hole_created', state.settings);
+      syncAudioMood();
       renderModal();
       renderHud();
       showToast(`Blank ${BIOMES[nextTheme].name} resort ready — build from scratch!`);
@@ -3796,7 +3887,8 @@ document.addEventListener('click', (e) => {
       needsModalBgRender = true;
       lastAutosaveDay = state.economy.day;
       window.__cozyGolfDirty = true;
-      audioEngine.syncMusic(state.theme, state.settings);
+      audioEngine.playSfx('hole_created', state.settings);
+      syncAudioMood();
       renderModal();
       renderHud();
       showToast(`Started new ${BIOMES[nextTheme].name} resort! Career profile and trophies kept.`);
@@ -3815,7 +3907,8 @@ function applyLoadedResortState(loaded: GameState, toastMsg: string): void {
   needsModalBgRender = true;
   lastAutosaveDay = state.economy.day;
   window.__cozyGolfDirty = false;
-  audioEngine.syncMusic(state.theme, state.settings);
+  audioEngine.playSfx('ui_load', state.settings);
+  syncAudioMood();
   renderModal();
   renderHud();
   showToast(toastMsg);
@@ -3830,11 +3923,17 @@ document.addEventListener('input', (e) => {
     state.settings.sfxVolume = Number(inp.value) / 100;
     const lbl = document.querySelector('[data-label="sfx-vol"]');
     if (lbl) lbl.textContent = `Sound Effects Volume (${Math.round(state.settings.sfxVolume * 100)}%)`;
+    audioEngine.playSfx('ui_tick', state.settings, { cooldownMs: 140 });
   } else if (kind === 'music-vol') {
     state.settings.musicVolume = Number(inp.value) / 100;
-    audioEngine.syncMusic(state.theme, state.settings);
+    syncAudioMood();
     const lbl = document.querySelector('[data-label="music-vol"]');
     if (lbl) lbl.textContent = `Music Volume (${Math.round(state.settings.musicVolume * 100)}%)`;
+  } else if (kind === 'amb-vol') {
+    state.settings.ambientVolume = Number(inp.value) / 100;
+    audioEngine.updateAmbience(state.theme, state.windSpeed, state.economy.timeOfDay, state.settings);
+    const lbl = document.querySelector('[data-label="amb-vol"]');
+    if (lbl) lbl.textContent = `Nature Ambience (${Math.round((state.settings.ambientVolume ?? 0.45) * 100)}%)`;
   } else if (kind === 'greens-fee') {
     state.economy.greensFee = Number(inp.value);
     window.__cozyGolfDirty = true;

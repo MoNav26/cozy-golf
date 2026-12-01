@@ -137,6 +137,7 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
     if (!s) {
       state.assigningStaffZoneId = null;
     } else if (!tile.owned || (tile.terrain === 'water' && !tile.prop.startsWith('bridge'))) {
+      audioEngine.playSfx('ui_wrong', state.settings);
       return { changed: false, message: 'Click on owned land to assign a patrol area.' };
     } else {
       s.patrolX = tx + 0.5;
@@ -146,6 +147,7 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
       s.targetY = s.patrolY;
       s.waypoints = undefined;
       state.assigningStaffZoneId = null;
+      audioEngine.playSfx('assign_zone', state.settings);
       return { changed: true, message: `Assigned patrol area for ${s.name}.` };
     }
   }
@@ -160,7 +162,9 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
         state.movingBuildingId = null;
         state.selectedEntityId = b.id;
         state.selectedStaffId = null;
-        audioEngine.playSfx('place_building', state.settings);
+        audioEngine.playSfx('move_building', state.settings);
+      } else {
+        audioEngine.playSfx('ui_wrong', state.settings);
       }
       return { changed: res.ok, message: res.message };
     }
@@ -174,6 +178,7 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
     if (nearStaff) {
       state.selectedStaffId = nearStaff.s.id;
       state.selectedEntityId = null;
+      audioEngine.playSfx('ui_select', state.settings);
       return {
         changed: true,
         skipUndo: true,
@@ -186,7 +191,7 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
       state.selectedStaffId = null;
       const b = state.buildings.find((x) => x.id === tile.buildingId);
       if (b) {
-        audioEngine.playSfx('ui_click', state.settings);
+        audioEngine.playSfx('ui_select', state.settings);
         return {
           changed: true,
           skipUndo: true,
@@ -198,7 +203,7 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
     if (tile.holeId) {
       const h = state.holes.find((x) => x.id === tile.holeId);
       if (h) {
-        audioEngine.playSfx('ui_click', state.settings);
+        audioEngine.playSfx('ui_select', state.settings);
         return {
           changed: false,
           message: `Hole #${h.number} "${h.name}" — Par ${h.ratings.par}, ${h.ratings.yards} yds (${h.ratings.overall.toFixed(1)}★)`,
@@ -220,7 +225,7 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
       if (b) {
         b.rotation = (((b.rotation ?? 0) + 1) % 4) as 0 | 1 | 2 | 3;
         state.selectedEntityId = b.id;
-        audioEngine.playSfx('ui_click', state.settings);
+        audioEngine.playSfx('ui_rotate', state.settings);
         return { changed: true, message: `Rotated ${BUILDING_INFO[b.type].label} (${b.rotation * 90}°).` };
       }
     }
@@ -252,26 +257,26 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
         if (state.selectedEntityId === b.id) state.selectedEntityId = null;
         state.buildings.splice(idx, 1);
         recalculateAllHoles(state);
-        audioEngine.playSfx('place_bunker', state.settings);
+        audioEngine.playSfx('demolish_building', state.settings);
         return { changed: true, message: `Demolished ${BUILDING_INFO[b.type].label} (+$${refund.toLocaleString()}).` };
       }
     }
     if (tile.prop !== 'none') {
       refundAndClearProp(state, tile);
       recalculateAllHoles(state);
-      audioEngine.playSfx('place_rough', state.settings);
+      audioEngine.playSfx('clear_turf', state.settings);
       return { changed: true };
     }
     if (tile.holeId) {
       deleteHoleById(state, tile.holeId);
-      audioEngine.playSfx('place_rough', state.settings);
+      audioEngine.playSfx('delete_hole', state.settings);
       return { changed: true, message: 'Removed hole.' };
     }
     if (tile.terrain !== 'rough') {
       tile.terrain = 'rough';
       if (tile.elevation === 0) tile.elevation = 1;
       recalculateAllHoles(state);
-      audioEngine.playSfx('place_rough', state.settings);
+      audioEngine.playSfx('clear_turf', state.settings);
       return { changed: true };
     }
     return { changed: false };
@@ -289,7 +294,7 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
         return { changed: false, message: 'Maximum 18 holes reached!' };
       }
       state.pendingTee = { x: tx, y: ty };
-      audioEngine.playSfx('place_green', state.settings);
+      audioEngine.playSfx('place_tee', state.settings);
       return {
         changed: true,
         skipUndo: true,
@@ -319,7 +324,7 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
       state.pendingTee = null;
       if (hole) {
         state.economy.cash -= cost;
-        audioEngine.playSfx('tada', state.settings);
+        audioEngine.playSfx('hole_created', state.settings);
         addNews(
           state,
           `Opened Hole #${hole.number} "${hole.name}" (${hole.ratings.archetypeLabel}) — Par ${hole.ratings.par}, ${hole.ratings.yards} yds (${hole.ratings.overall.toFixed(1)}★)!`,
@@ -344,7 +349,7 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
     hole.flagX = tx + 0.5;
     hole.flagY = ty + 0.5;
     recalculateAllHoles(state);
-    audioEngine.playSfx('place_green', state.settings);
+    audioEngine.playSfx('move_pin', state.settings);
     return { changed: true, message: `Relocated Hole #${hole.number} Pin to (${tx}, ${ty}).` };
   }
 
@@ -383,7 +388,7 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
     nearest.teeX = tx;
     nearest.teeY = ty;
     recalculateAllHoles(state);
-    audioEngine.playSfx('place_green', state.settings);
+    audioEngine.playSfx('place_tee', state.settings);
     return {
       changed: true,
       message: `Extended Hole #${nearest.number} Back Tee — now Par ${nearest.ratings.par}, ${nearest.ratings.yards} yds!`,
@@ -393,7 +398,7 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
   if (tool === 'hole_delete') {
     if (tile.holeId) {
       deleteHoleById(state, tile.holeId);
-      audioEngine.playSfx('place_rough', state.settings);
+      audioEngine.playSfx('delete_hole', state.settings);
       return { changed: true, message: 'Deleted hole.' };
     }
     const near = state.holes.find(
@@ -401,7 +406,7 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
     );
     if (near) {
       deleteHoleById(state, near.id);
-      audioEngine.playSfx('place_rough', state.settings);
+      audioEngine.playSfx('delete_hole', state.settings);
       return { changed: true, message: `Deleted Hole #${near.number}.` };
     }
     return { changed: false };
@@ -412,6 +417,8 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
     const tinfo = TERRAIN_INFO[terrain];
     const radius = state.brushSize - 1;
     let painted = 0;
+    let placedBridge = false;
+    let blockedByCash = false;
 
     for (let dy = -radius; dy <= radius; dy++) {
       for (let dx = -radius; dx <= radius; dx++) {
@@ -425,20 +432,28 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
               ft.variant = nextRot;
               ft.rot = nextRot;
               painted++;
+              placedBridge = true;
             }
             continue;
           }
           const bridgeProp = getDefaultBridgeProp(state);
           const bridgeCost = PROP_INFO[bridgeProp].cost;
-          if (state.economy.cash < bridgeCost) break;
+          if (state.economy.cash < bridgeCost) {
+            blockedByCash = true;
+            break;
+          }
           state.economy.cash -= bridgeCost;
           ft.prop = bridgeProp;
           ft.variant = nextRot;
           ft.rot = nextRot;
           painted++;
+          placedBridge = true;
           continue;
         }
-        if (state.economy.cash < tinfo.cost) break;
+        if (state.economy.cash < tinfo.cost) {
+          blockedByCash = true;
+          break;
+        }
 
         ft.terrain = terrain;
         ft.wear = 0;
@@ -458,8 +473,12 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
 
     if (painted > 0) {
       recalculateAllHoles(state);
-      audioEngine.playSfx(tinfo.soundKey as SfxKey, state.settings);
+      audioEngine.playSfx(placedBridge ? 'place_bridge' : (tinfo.soundKey as SfxKey), state.settings);
       return { changed: true };
+    }
+    if (blockedByCash) {
+      audioEngine.playSfx('ui_wrong', state.settings);
+      return { changed: false, message: `Need $${tinfo.cost} to paint ${tinfo.label}.` };
     }
     return { changed: false };
   }
@@ -501,7 +520,9 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
 
     if (sculpted > 0) {
       recalculateAllHoles(state);
-      audioEngine.playSfx('place_rough', state.settings);
+      const sfx: SfxKey =
+        tool === 'sculpt_raise' ? 'sculpt_raise' : tool === 'sculpt_lower' ? 'sculpt_lower' : 'sculpt_level';
+      audioEngine.playSfx(sfx, state.settings);
       const verb = tool === 'sculpt_raise' ? 'Raised' : tool === 'sculpt_lower' ? 'Lowered' : 'Flattened';
       const suffix = tool === 'sculpt_level' ? ` to level ${targetLevel}` : '';
       return { changed: true, message: `${verb} ${sculpted} tile${sculpted === 1 ? '' : 's'}${suffix}.` };
@@ -541,7 +562,18 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
     }
     state.economy.cash -= pinfo.cost;
     recalculateAllHoles(state);
-    audioEngine.playSfx(prop.startsWith('bridge') ? 'place_bridge' : 'tree_sprout', state.settings);
+    const propSfx: SfxKey = prop.startsWith('bridge')
+      ? 'place_bridge'
+      : prop === 'fountain'
+      ? 'place_fountain'
+      : prop === 'sailboat'
+      ? 'place_water'
+      : pinfo.isLandmark
+      ? 'place_landmark'
+      : pinfo.isTree || prop === 'shrub'
+      ? 'tree_sprout'
+      : 'place_prop';
+    audioEngine.playSfx(propSfx, state.settings);
     return { changed: true };
   }
 
@@ -596,7 +628,7 @@ export function removeTerrainBrush(state: GameState, tx: number, ty: number): { 
   pushUndoSnapshot(snap);
   window.__cozyGolfDirty = true;
   recalculateAllHoles(state);
-  audioEngine.playSfx('place_rough', state.settings);
+  audioEngine.playSfx('clear_turf', state.settings);
   return { changed: true, message: 'Terrain removed.' };
 }
 
@@ -616,7 +648,7 @@ export function lowerTerrainBrush(state: GameState, tx: number, ty: number): { c
   pushUndoSnapshot(snap);
   window.__cozyGolfDirty = true;
   recalculateAllHoles(state);
-  audioEngine.playSfx('place_rough', state.settings);
+  audioEngine.playSfx('sculpt_lower', state.settings);
   return { changed: true, message: 'Terrain lowered.' };
 }
 
@@ -652,7 +684,7 @@ export function hireStaff(state: GameState, role: StaffRole): { ok: boolean; mes
     wage,
     animPhase: 0,
   });
-  audioEngine.playSfx('cash', state.settings);
+  audioEngine.playSfx('hire_staff', state.settings);
   addNews(state, `Hired ${name} (${getStaffRoleLabel(role)}) — $${wage}/day.`, 'info');
   return { ok: true, message: `Hired ${name}!` };
 }
@@ -662,19 +694,23 @@ export function getStaffUpgradeCost(role: StaffRole, currentLevel: number): numb
   return Math.round(base * Math.max(1, currentLevel));
 }
 
-export function upgradeStaff(state: GameState, staffId: string): { ok: boolean; message: string } {
+export function upgradeStaff(state: GameState, staffId: string, silent = false): { ok: boolean; message: string } {
   const s = state.staff.find((x) => x.id === staffId);
   if (!s) return { ok: false, message: 'Staff member not found.' };
   const lv = s.level || 1;
-  if (lv >= 5) return { ok: false, message: `${s.name} is already fully upgraded.` };
+  if (lv >= 5) {
+    if (!silent) audioEngine.playSfx('ui_wrong', state.settings);
+    return { ok: false, message: `${s.name} is already fully upgraded.` };
+  }
   const cost = getStaffUpgradeCost(s.role, lv);
   if (state.economy.cash < cost) {
+    if (!silent) audioEngine.playSfx('ui_wrong', state.settings);
     return { ok: false, message: `Need $${cost.toLocaleString()} to upgrade ${s.name}.` };
   }
   state.economy.cash -= cost;
   s.level = lv + 1;
   s.wage = Math.round(s.wage * 1.08);
-  audioEngine.playSfx('cash', state.settings);
+  if (!silent) audioEngine.playSfx('upgrade_staff', state.settings);
   addNews(state, `${s.name} promoted to Level ${s.level}!`, 'good');
   return { ok: true, message: `${s.name} upgraded to Level ${s.level}.` };
 }
@@ -683,18 +719,22 @@ export function getBuildingUpgradeCost(type: BuildingType, currentLevel: number)
   return Math.round(BUILDING_INFO[type].cost * 0.55 * Math.max(1, currentLevel));
 }
 
-export function upgradeBuilding(state: GameState, buildingId: string): { ok: boolean; message: string } {
+export function upgradeBuilding(state: GameState, buildingId: string, silent = false): { ok: boolean; message: string } {
   const b = state.buildings.find((x) => x.id === buildingId);
   if (!b) return { ok: false, message: 'Building not found.' };
   const lv = b.level || 1;
-  if (lv >= 6) return { ok: false, message: `${BUILDING_INFO[b.type].label} is already fully upgraded.` };
+  if (lv >= 6) {
+    if (!silent) audioEngine.playSfx('ui_wrong', state.settings);
+    return { ok: false, message: `${BUILDING_INFO[b.type].label} is already fully upgraded.` };
+  }
   const cost = getBuildingUpgradeCost(b.type, lv);
   if (state.economy.cash < cost) {
+    if (!silent) audioEngine.playSfx('ui_wrong', state.settings);
     return { ok: false, message: `Need $${cost.toLocaleString()} to upgrade ${BUILDING_INFO[b.type].label}.` };
   }
   state.economy.cash -= cost;
   b.level = lv + 1;
-  audioEngine.playSfx('cash', state.settings);
+  if (!silent) audioEngine.playSfx('upgrade_building', state.settings);
   addNews(state, `${BUILDING_INFO[b.type].label} upgraded to Level ${b.level}!`, 'good');
   return { ok: true, message: `${BUILDING_INFO[b.type].label} upgraded to Level ${b.level}.` };
 }
@@ -704,6 +744,7 @@ export function demolishBuilding(state: GameState, buildingId: string): { ok: bo
   if (idx === -1) return { ok: false, message: 'Building not found.' };
   const b = state.buildings[idx];
   if (b.type === 'clubhouse' && state.buildings.filter((x) => x.type === 'clubhouse').length <= 1) {
+    audioEngine.playSfx('ui_wrong', state.settings);
     return { ok: false, message: 'Cannot demolish your only Clubhouse!' };
   }
   const refund = Math.round(BUILDING_INFO[b.type].cost * 0.5);
@@ -717,7 +758,7 @@ export function demolishBuilding(state: GameState, buildingId: string): { ok: bo
   state.buildings.splice(idx, 1);
   if (state.selectedEntityId === b.id) state.selectedEntityId = null;
   recalculateAllHoles(state);
-  audioEngine.playSfx('place_bunker', state.settings);
+  audioEngine.playSfx('demolish_building', state.settings);
   return { ok: true, message: `Sold ${BUILDING_INFO[b.type].label} (+$${refund.toLocaleString()}).` };
 }
 
@@ -726,7 +767,7 @@ export function fireStaff(state: GameState, staffId: string): void {
   if (idx !== -1) {
     const [removed] = state.staff.splice(idx, 1);
     addNews(state, `Dismissed ${removed.name}.`, 'info');
-    audioEngine.playSfx('ui_click', state.settings);
+    audioEngine.playSfx('fire_staff', state.settings);
   }
 }
 
@@ -745,7 +786,7 @@ export function buyLandParcel(
   state.economy.cash -= cost;
   state.economy.unlockedParcels[side] = true;
   refreshOwnedTiles(state);
-  audioEngine.playSfx('tada', state.settings);
+  audioEngine.playSfx('land_expand', state.settings);
   addNews(state, `Expanded resort! Purchased ${side.toUpperCase()} land parcel for $${cost.toLocaleString()}.`, 'good');
   return { ok: true, message: `Unlocked ${side} land parcel!` };
 }
@@ -763,5 +804,6 @@ export function switchBiomeTheme(state: GameState, newTheme: BiomeTheme): void {
     }
   }
   audioEngine.syncMusic(newTheme, state.settings);
+  audioEngine.playSfx('place_flower', state.settings);
   addNews(state, `Switched resort environment to ${BIOMES[newTheme].name}!`, 'info');
 }

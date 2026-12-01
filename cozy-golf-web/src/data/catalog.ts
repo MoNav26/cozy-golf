@@ -161,11 +161,11 @@ export const TERRAIN_INFO: Record<TerrainType, TerrainInfo> = {
   sand: { id: 'sand', label: 'Sand Bunker', cost: 80, liePenalty: 0.58, rollFriction: 0.35, beauty: 1.8, walkSpeed: 0.62, soundKey: 'place_bunker' },
   water: { id: 'water', label: 'Water Hazard', cost: 100, liePenalty: 0.0, rollFriction: 0.0, beauty: 3.5, walkSpeed: 0.0, soundKey: 'place_water' },
   path: { id: 'path', label: 'Cart Path', cost: 50, liePenalty: 0.85, rollFriction: 0.95, beauty: 0.8, walkSpeed: 1.45, soundKey: 'place_path' },
-  flower: { id: 'flower', label: 'Flower Bed', cost: 90, liePenalty: 0.72, rollFriction: 0.55, beauty: 5.5, walkSpeed: 0.8, soundKey: 'tree_sprout' },
-  rock: { id: 'rock', label: 'Rocky Outcrop', cost: 65, liePenalty: 0.5, rollFriction: 0.6, beauty: 2.2, walkSpeed: 0.5, soundKey: 'place_bunker' },
+  flower: { id: 'flower', label: 'Flower Bed', cost: 90, liePenalty: 0.72, rollFriction: 0.55, beauty: 5.5, walkSpeed: 0.8, soundKey: 'place_flower' },
+  rock: { id: 'rock', label: 'Rocky Outcrop', cost: 65, liePenalty: 0.5, rollFriction: 0.6, beauty: 2.2, walkSpeed: 0.5, soundKey: 'place_rock' },
   fescue: { id: 'fescue', label: 'Fescue Grass', cost: 25, liePenalty: 0.56, rollFriction: 0.48, beauty: 2.0, walkSpeed: 0.62, soundKey: 'place_rough' },
   pine_straw: { id: 'pine_straw', label: 'Pine Straw', cost: 30, liePenalty: 0.78, rollFriction: 0.86, beauty: 1.4, walkSpeed: 0.92, soundKey: 'place_rough' },
-  marsh: { id: 'marsh', label: 'Marsh Reeds', cost: 45, liePenalty: 0.38, rollFriction: 0.25, beauty: 2.8, walkSpeed: 0.45, soundKey: 'place_water' },
+  marsh: { id: 'marsh', label: 'Marsh Reeds', cost: 45, liePenalty: 0.38, rollFriction: 0.25, beauty: 2.8, walkSpeed: 0.45, soundKey: 'place_marsh' },
   retaining_wall: { id: 'retaining_wall', label: 'Retaining Wall', cost: 70, liePenalty: 0.52, rollFriction: 0.65, beauty: 3.0, walkSpeed: 0.65, soundKey: 'place_path' },
 };
 

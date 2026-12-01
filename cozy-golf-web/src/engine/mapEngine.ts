@@ -1131,6 +1131,7 @@ export function createInitialGameState(
       audioModeOverride: 'modern',
       sfxVolume: 0.72,
       musicVolume: 0.32,
+      ambientVolume: 0.45,
       muted: false,
       showGrid: false,
       showHoleLines: true,
@@ -1749,6 +1750,7 @@ export function deserializeState(raw: string): GameState | null {
     state.settings.audioModeOverride = 'modern';
     state.settings.sfxVolume = Math.max(0, Math.min(1, num(state.settings.sfxVolume, 0.72)));
     state.settings.musicVolume = Math.max(0, Math.min(1, num(state.settings.musicVolume, 0.32)));
+    state.settings.ambientVolume = Math.max(0, Math.min(1, num(state.settings.ambientVolume, 0.45)));
     const simSpd = Number(state.settings.simSpeed);
     state.settings.simSpeed = simSpd === 0 || simSpd === 1 || simSpd === 2 || simSpd === 3 ? simSpd : 1;
     state.settings.muted = Boolean(state.settings.muted);

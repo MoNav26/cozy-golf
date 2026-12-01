@@ -334,6 +334,7 @@ export interface GolfBall {
   curveAy?: number; // world Y lateral spin acceleration
   shotShape?: ShotShape;
   backspin: number;
+  lastCollisionSfxAt?: number;
   oob?: boolean;
   phase: 'flight' | 'rolling' | 'stopped' | 'water' | 'holed';
   trail: Array<{ x: number; y: number; z: number }>;
@@ -443,6 +444,7 @@ export interface SettingsState {
   audioModeOverride: AssetMode | 'auto';
   sfxVolume: number; // 0..1
   musicVolume: number; // 0..1
+  ambientVolume?: number; // 0..1
   muted: boolean;
   showGrid: boolean;
   showHoleLines: boolean;

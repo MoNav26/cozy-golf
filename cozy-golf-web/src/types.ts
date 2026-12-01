@@ -425,6 +425,8 @@ export interface SettingsState {
   simSpeed: 0 | 1 | 2 | 3;
   lastSimSpeed: 1 | 2 | 3;
   mapRotation: 0 | 1 | 2 | 3;
+  uiTheme?: 'dark' | 'light';
+  dockPinned?: boolean;
 }
 
 export interface NewsItem {

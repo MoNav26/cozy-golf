@@ -2494,3 +2494,232 @@ input[type=range]::-moz-range-thumb {
   font-size:11px;
   color:var(--text-muted);
 }
+
+
+/* === Pinnable Bottom Dock === */
+.bottom-dock {
+  transition:transform .24s var(--ease-out), opacity .2s ease;
+}
+.bottom-dock.unpinned {
+  transform:translate(-50%, calc(100% - 38px));
+  opacity:.88;
+}
+.bottom-dock.unpinned:hover,
+.bottom-dock.unpinned:focus-within {
+  transform:translate(-50%, 0);
+  opacity:1;
+}
+.bottom-dock-pill {
+  position:fixed;
+  bottom:calc(10px + env(safe-area-inset-bottom,0px));
+  left:50%;
+  transform:translateX(-50%);
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  padding:5px 10px;
+  background:linear-gradient(180deg,var(--bg-panel-top),var(--bg-panel));
+  border:1px solid var(--border-panel);
+  border-radius:999px;
+  backdrop-filter:blur(16px);
+  -webkit-backdrop-filter:blur(16px);
+  box-shadow:var(--shadow-float);
+  z-index:20;
+}
+
+/* === Staff Roster Bottom Dock === */
+.staff-dock-wrap {
+  display:flex;
+  align-items:stretch;
+  gap:8px;
+  width:100%;
+  overflow:hidden;
+}
+.staff-hire-group {
+  display:flex;
+  align-items:center;
+  gap:5px;
+  flex-shrink:0;
+}
+.staff-roster-panel {
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  min-width:220px;
+  flex:1;
+  overflow:hidden;
+}
+.staff-filter-pills {
+  display:flex;
+  align-items:center;
+  gap:4px;
+  flex-wrap:nowrap;
+  overflow-x:auto;
+}
+.staff-roster-strip {
+  display:flex;
+  align-items:stretch;
+  gap:6px;
+  overflow-x:auto;
+  padding-bottom:2px;
+}
+.staff-card {
+  flex:0 0 auto;
+  min-width:152px;
+  max-width:176px;
+  display:flex;
+  flex-direction:column;
+  justify-content:space-between;
+  gap:4px;
+  padding:5px 7px;
+  border-radius:9px;
+  background:var(--bg-card);
+  border:1px solid var(--border-subtle);
+  cursor:pointer;
+  transition:border-color .15s, background .15s, transform .12s;
+}
+.staff-card:hover {
+  background:var(--bg-card-hover);
+  border-color:rgba(242,209,107,.45);
+}
+.staff-card.active {
+  background:rgba(242,209,107,.16);
+  border-color:var(--accent-gold);
+  box-shadow:0 0 0 1px rgba(242,209,107,.3);
+}
+.staff-card-top {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:4px;
+}
+.staff-card-name {
+  font-size:11px;
+  font-weight:800;
+  color:var(--text-main);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  min-width:0;
+}
+.staff-card-sub {
+  font-size:9.5px;
+  color:var(--text-muted);
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:4px;
+}
+.staff-card-actions {
+  display:flex;
+  align-items:center;
+  gap:3px;
+}
+
+/* === Lighter Country-Club Ivory UI Theme === */
+#app[data-theme="light"] {
+  --bg-panel:rgba(247, 243, 234, .92);
+  --bg-panel-top:rgba(255, 253, 248, .96);
+  --bg-panel-solid:#f3efe3;
+  --bg-card:rgba(24, 54, 36, .065);
+  --bg-card-hover:rgba(24, 54, 36, .125);
+  --border-panel:rgba(166, 126, 36, .44);
+  --border-subtle:rgba(24, 54, 36, .14);
+  --accent-gold:#996a08;
+  --accent-gold-strong:#754f02;
+  --accent-green:#14783c;
+  --accent-danger:#c42b2b;
+  --text-main:#16291e;
+  --text-muted:#476252;
+  --shadow-float:0 12px 32px rgba(18, 38, 26, .18), 0 2px 8px rgba(18, 38, 26, .1), inset 0 1px 0 rgba(255, 255, 255, .92);
+}
+#app[data-theme="light"] .cat-tabs,
+#app[data-theme="light"] .seg-group,
+#app[data-theme="light"] .minimap-wrap {
+  background:rgba(20, 48, 31, .08);
+  border-color:rgba(20, 48, 31, .14);
+}
+#app[data-theme="light"] .stat-chip {
+  background:rgba(255, 255, 255, .62);
+  border-color:rgba(20, 48, 31, .12);
+}
+#app[data-theme="light"] .stat-chip .val,
+#app[data-theme="light"] .hole-row-name,
+#app[data-theme="light"] .resort-group-title,
+#app[data-theme="light"] .tool-btn.sq-tile .t-name,
+#app[data-theme="light"] .drawer-header,
+#app[data-theme="light"] .modal-title,
+#app[data-theme="light"] .save-slot-title {
+  color:#16291e;
+}
+#app[data-theme="light"] .stat-chip .val.cash,
+#app[data-theme="light"] .tool-btn.sq-tile .t-cost {
+  color:#137339;
+}
+#app[data-theme="light"] .stat-chip .val.gold {
+  color:#996a08;
+}
+#app[data-theme="light"] .tool-btn.sq-tile {
+  background:rgba(255, 255, 255, .72);
+  border-color:rgba(20, 48, 31, .14);
+  color:#16291e;
+}
+#app[data-theme="light"] .tool-btn.sq-tile:hover {
+  background:#ffffff;
+  border-color:rgba(153, 106, 8, .55);
+}
+#app[data-theme="light"] .tool-btn.sq-tile.active {
+  background:rgba(242, 209, 107, .32);
+  border-color:#996a08;
+}
+#app[data-theme="light"] .btn,
+#app[data-theme="light"] .quick-pad-btn,
+#app[data-theme="light"] .club-btn {
+  background:rgba(255, 255, 255, .75);
+  border-color:rgba(20, 48, 31, .18);
+  color:#16291e;
+}
+#app[data-theme="light"] .btn:hover,
+#app[data-theme="light"] .quick-pad-btn:hover,
+#app[data-theme="light"] .club-btn:hover {
+  background:#ffffff;
+}
+#app[data-theme="light"] .btn-primary {
+  background:linear-gradient(180deg, #279953, #1b783f);
+  border-color:#155e31;
+  color:#ffffff;
+}
+#app[data-theme="light"] .btn-gold {
+  background:linear-gradient(180deg, #e5b740, #c49218);
+  border-color:#946b06;
+  color:#1a1506;
+}
+#app[data-theme="light"] .btn-danger {
+  background:rgba(196, 43, 43, .14);
+  border-color:rgba(196, 43, 43, .42);
+  color:#9e1919;
+}
+#app[data-theme="light"] .hole-row,
+#app[data-theme="light"] .resort-group,
+#app[data-theme="light"] .settings-section,
+#app[data-theme="light"] .kpi-card,
+#app[data-theme="light"] .tournament-card,
+#app[data-theme="light"] .save-slot,
+#app[data-theme="light"] .skill-row,
+#app[data-theme="light"] .selection-stats>div,
+#app[data-theme="light"] .resort-row-details {
+  background:rgba(255, 255, 255, .64);
+  border-color:rgba(20, 48, 31, .13);
+}
+#app[data-theme="light"] .welcome-hero {
+  background:radial-gradient(circle at 50% 0%, rgba(212, 163, 51, .18), transparent 68%), linear-gradient(180deg, #fffdf7 0%, #f1ede0 100%);
+}
+#app[data-theme="light"] .hole-rename-input {
+  background:rgba(255, 255, 255, .92);
+  color:#16291e;
+}
+#app[data-theme="light"] .toast,
+#app[data-theme="light"] .move-banner {
+  background:rgba(255, 252, 244, .96);
+  color:#16291e;
+}

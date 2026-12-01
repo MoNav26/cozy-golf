@@ -113,6 +113,36 @@ let lastHoleListKey = '';
 const expandedStaffIds = new Set<string>();
 const expandedBuildingIds = new Set<string>();
 const collapsedResortGroups = new Set<string>();
+let dockCollapsed = false;
+let staffDockFilter: 'all' | StaffRole = 'all';
+
+function readUiPref(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeUiPref(key: string, val: string): void {
+  try {
+    window.localStorage.setItem(key, val);
+  } catch {
+    // Ignore storage error
+  }
+}
+
+function syncUiTheme(): void {
+  if (!state.settings.uiTheme) {
+    const saved = readUiPref('cozy_golf_ui_theme');
+    state.settings.uiTheme = saved === 'light' ? 'light' : 'dark';
+  }
+  if (typeof state.settings.dockPinned !== 'boolean') {
+    const savedPin = readUiPref('cozy_golf_dock_pinned');
+    state.settings.dockPinned = savedPin === '0' ? false : true;
+  }
+  appEl.setAttribute('data-theme', state.settings.uiTheme === 'light' ? 'light' : 'dark');
+}
 
 interface ActivePointer {
   x: number;
@@ -988,6 +1018,7 @@ function renderFanMenu(): string {
 function renderHud(): void {
   const mode = resolveVisualMode(state);
   appEl.setAttribute('data-mode', mode);
+  syncUiTheme();
   lastRenderedPlayPhase = state.playMode.active ? state.playMode.phase : '';
   lastRenderedPlayIdx = state.playMode.active ? state.playMode.currentIdx : -1;
 
@@ -1045,6 +1076,7 @@ function renderHud(): void {
         <button class="btn sq-btn" data-action="load-local" title="Load Saved Resort">${SVG_ICONS.folder}</button>
         <button class="btn sq-btn ${state.settings.muted ? 'btn-danger' : ''}" data-action="toggle-mute" title="${state.settings.muted ? 'Unmute Audio' : 'Mute Audio'}">${state.settings.muted ? SVG_ICONS.speakerOff : SVG_ICONS.speaker}</button>
         <button class="btn sq-btn" data-action="rotate-map" title="Rotate Map 90° (M)">${SVG_ICONS.rotateMap}<span class="sq-badge">${(state.settings.mapRotation || 0) * 90}°</span></button>
+        <button class="btn sq-btn ${state.settings.uiTheme === 'light' ? 'btn-gold' : ''}" data-action="toggle-ui-theme" title="Switch UI Theme (${state.settings.uiTheme === 'light' ? 'Light Ivory' : 'Dark Emerald'})">${state.settings.uiTheme === 'light' ? SVG_ICONS.moon : SVG_ICONS.sun}</button>
         <button class="btn sq-btn" data-action="title-screen" title="Title Screen — New or Blank Resort">${SVG_ICONS.home}</button>
         <button class="btn sq-btn" data-action="open-modal" data-val="settings" title="Settings & Save/Load">${SVG_ICONS.settings}</button>
       </div>
@@ -1159,13 +1191,103 @@ function renderHud(): void {
   let bottomDock = '';
   if (state.playMode.active) {
     bottomDock = renderPlayDock();
+  } else if (dockCollapsed) {
+    const isPinned = state.settings.dockPinned !== false;
+    bottomDock = `
+      <div class="bottom-dock-pill">
+        <button class="btn btn-primary" data-action="toggle-dock-collapse" title="Expand Bottom Build Menu">▲ Build Dock · ${escapeHtml(state.selectedCategory)}</button>
+        <button class="btn sq-btn-xs ${isPinned ? 'btn-gold' : ''}" data-action="toggle-dock-pin" title="${isPinned ? 'Pinned open (click for auto-hide)' : 'Auto-hide (click to pin open)'}">${SVG_ICONS.pin}</button>
+      </div>
+    `;
   } else {
     const tools = TOOL_CATALOG.filter((t) => t.cat === state.selectedCategory);
     const isStaffTab = state.selectedCategory === 'staff';
     const desc = getToolDescription(hoverToolId ?? state.selectedTool);
+    const isPinned = state.settings.dockPinned !== false;
+    const filteredStaff = state.staff.filter((s) => staffDockFilter === 'all' || s.role === staffDockFilter);
+
+    const staffDockHtml = `
+      <div class="staff-dock-wrap">
+        <div class="staff-hire-group">
+          <button class="tool-btn sq-tile ${state.economy.cash < 400 ? 'unaffordable' : ''}" data-action="hire" data-val="groundskeeper" title="Hire Groundskeeper ($400 • $75/d)">
+            <span class="tool-emoji">${SVG_ICONS.groundskeeper}</span><span class="t-name">Grounds</span><span class="t-cost">$400</span>
+          </button>
+          <button class="tool-btn sq-tile ${state.economy.cash < 600 ? 'unaffordable' : ''}" data-action="hire" data-val="drinkcart" title="Hire Drink Cart ($600 • $95/d)">
+            <span class="tool-emoji">${SVG_ICONS.drink}</span><span class="t-name">Drink Cart</span><span class="t-cost">$600</span>
+          </button>
+          <button class="tool-btn sq-tile ${state.economy.cash < 500 ? 'unaffordable' : ''}" data-action="hire" data-val="marshal" title="Hire Course Marshal ($500 • $85/d)">
+            <span class="tool-emoji">${SVG_ICONS.marshal}</span><span class="t-name">Marshal</span><span class="t-cost">$500</span>
+          </button>
+          <button class="tool-btn sq-tile ${state.economy.cash < 550 ? 'unaffordable' : ''}" data-action="hire" data-val="caddy" title="Hire Pro Caddy ($550 • $90/d)">
+            <span class="tool-emoji">${SVG_ICONS.caddy}</span><span class="t-name">Pro Caddy</span><span class="t-cost">$550</span>
+          </button>
+        </div>
+        <div class="bar-divider" aria-hidden="true" style="height:auto"></div>
+        <div class="staff-roster-panel">
+          <div class="staff-filter-pills">
+            ${(
+              [
+                ['all', `All (${state.staff.length})`],
+                ['groundskeeper', 'Grounds'],
+                ['drinkcart', 'Carts'],
+                ['marshal', 'Marshals'],
+                ['caddy', 'Caddies'],
+              ] as const
+            )
+              .map(
+                ([rf, lbl]) =>
+                  `<button class="hole-sort-btn ${staffDockFilter === rf ? 'active' : ''}" style="flex:0 0 auto;padding:2px 7px" data-action="staff-dock-filter" data-val="${rf}">${lbl}</button>`
+              )
+              .join('')}
+          </div>
+          <div class="staff-roster-strip">
+            ${
+              filteredStaff.length === 0
+                ? `<div style="font-size:11px;color:var(--text-muted);display:flex;align-items:center;padding:6px 4px">${
+                    state.staff.length === 0
+                      ? 'Hire staff on the left to manage individuals & patrol zones.'
+                      : 'No employees match this role filter.'
+                  }</div>`
+                : filteredStaff
+                    .map((st) => {
+                      const lv = st.level || 1;
+                      const upgCost = lv < 5 ? getStaffUpgradeCost(st.role, lv) : 0;
+                      const canUpg = lv < 5 && state.economy.cash >= upgCost;
+                      const hasZone = typeof st.patrolX === 'number' && typeof st.patrolY === 'number';
+                      return `
+                <div class="staff-card ${state.selectedStaffId === st.id ? 'active' : ''}" data-action="select-staff-dock" data-val="${escapeHtml(st.id)}" title="Click to select & locate ${escapeHtml(st.name)}">
+                  <div class="staff-card-top">
+                    <span class="staff-card-name">${SVG_ICONS[staffIconKey(st.role)]} ${escapeHtml(st.name)}</span>
+                    <span class="score-pill" style="font-size:9px;padding:1px 5px">Lv.${lv}</span>
+                  </div>
+                  <div class="staff-card-sub">
+                    <span>${hasZone ? `⌖ r=${st.patrolRadius ?? 7}` : '🌐 Roam'}</span>
+                    <span>$${st.wage}/d</span>
+                  </div>
+                  <div class="staff-card-actions">
+                    <button class="btn btn-mini" data-action="assign-staff-zone" data-val="${escapeHtml(st.id)}" title="Set Patrol Area">⌖ Area</button>
+                    ${
+                      hasZone
+                        ? `<button class="btn btn-mini" data-action="clear-staff-zone" data-val="${escapeHtml(st.id)}" title="Switch to Free Roam">🌐</button>`
+                        : ''
+                    }
+                    ${
+                      lv < 5
+                        ? `<button class="btn btn-mini ${canUpg ? 'btn-primary' : ''}" data-action="upgrade-staff" data-val="${escapeHtml(st.id)}" ${canUpg ? '' : 'disabled'} title="Upgrade to Lv.${lv + 1} ($${upgCost.toLocaleString()})">⬆ $${upgCost}</button>`
+                        : '<span style="font-size:9px;font-weight:800;color:var(--accent-gold);margin-left:auto">MAX</span>'
+                    }
+                  </div>
+                </div>`;
+                    })
+                    .join('')
+            }
+          </div>
+        </div>
+      </div>
+    `;
 
     bottomDock = `
-      <div class="bottom-dock">
+      <div class="bottom-dock ${isPinned ? 'pinned' : 'unpinned'}">
         <div class="dock-top">
           <div class="cat-tabs">
             ${(
@@ -1204,33 +1326,20 @@ function renderHud(): void {
               <button class="seg-btn sq-seg ${state.brushSize === 2 ? 'active' : ''}" data-action="brush" data-val="2" title="3×3 square">3×3</button>
               <button class="seg-btn sq-seg ${state.brushSize === 3 ? 'active' : ''}" data-action="brush" data-val="3" title="5×5 square">5×5</button>
             </div>
+            <div class="bar-divider" aria-hidden="true"></div>
+            <button class="btn sq-btn ${isPinned ? 'btn-gold' : ''}" data-action="toggle-dock-pin" title="${isPinned ? 'Bottom Dock Pinned (click for auto-hide)' : 'Auto-Hide Enabled (click to pin open)'}">${SVG_ICONS.pin}</button>
+            <button class="btn sq-btn" data-action="toggle-dock-collapse" title="Collapse Bottom Dock">▾</button>
           </div>
         </div>
 
         <div class="tool-tooltip-bar">
-          <span id="tool-tooltip-text">${escapeHtml(desc)}</span>
+          <span id="tool-tooltip-text">${isStaffTab ? `Course Staff Roster (${state.staff.length}) — click any employee card to inspect, assign Patrol Area, or upgrade.` : escapeHtml(desc)}</span>
         </div>
 
         <div class="tool-strip">
           ${
             isStaffTab
-              ? `
-            <button class="tool-btn sq-tile ${state.economy.cash < 400 ? 'unaffordable' : ''}" data-action="hire" data-val="groundskeeper" title="Hire Groundskeeper ($400 • $75/d)">
-              <span class="tool-emoji">${SVG_ICONS.groundskeeper}</span><span class="t-name">Grounds</span><span class="t-cost">$400</span>
-            </button>
-            <button class="tool-btn sq-tile ${state.economy.cash < 600 ? 'unaffordable' : ''}" data-action="hire" data-val="drinkcart" title="Hire Drink Cart ($600 • $95/d)">
-              <span class="tool-emoji">${SVG_ICONS.drink}</span><span class="t-name">Drink Cart</span><span class="t-cost">$600</span>
-            </button>
-            <button class="tool-btn sq-tile ${state.economy.cash < 500 ? 'unaffordable' : ''}" data-action="hire" data-val="marshal" title="Hire Course Marshal ($500 • $85/d)">
-              <span class="tool-emoji">${SVG_ICONS.marshal}</span><span class="t-name">Marshal</span><span class="t-cost">$500</span>
-            </button>
-            <button class="tool-btn sq-tile ${state.economy.cash < 550 ? 'unaffordable' : ''}" data-action="hire" data-val="caddy" title="Hire Pro Caddy ($550 • $90/d)">
-              <span class="tool-emoji">${SVG_ICONS.caddy}</span><span class="t-name">Pro Caddy</span><span class="t-cost">$550</span>
-            </button>
-            <div style="display:flex;align-items:center;padding:0 8px;font-size:11px;color:var(--text-muted)">
-              Staff: <strong id="staff-count-inline" style="color:#fff;margin-left:4px">${state.staff.length}</strong>
-            </div>
-          `
+              ? staffDockHtml
               : tools
                   .map((t) => {
                     const locked = isToolLocked(state, t.id);
@@ -1795,6 +1904,7 @@ function renderModal(): void {
             <div class="setting-row">
               <span>Display Options</span>
               <div class="controls-strip">
+                <button class="btn ${s.uiTheme === 'light' ? 'btn-gold' : ''}" data-action="toggle-ui-theme">${s.uiTheme === 'light' ? `${SVG_ICONS.sun} Theme: Light` : `${SVG_ICONS.moon} Theme: Dark`}</button>
                 <button class="btn ${s.muted ? 'btn-danger' : ''}" data-action="toggle-mute">${s.muted ? `${SVG_ICONS.speakerOff} Muted` : `${SVG_ICONS.speaker} Sound On`}</button>
                 <button class="btn ${s.showGrid ? 'btn-gold' : ''}" data-action="toggle-grid">Grid: ${s.showGrid ? 'ON' : 'OFF'}</button>
                 <button class="btn ${s.showHoleLines ? 'btn-gold' : ''}" data-action="toggle-lines">Hole Arcs: ${s.showHoleLines ? 'ON' : 'OFF'}</button>
@@ -2696,10 +2806,12 @@ document.addEventListener('click', (e) => {
       }
       showToast(res.message);
       updateHudTick();
+      renderHud();
       if (modal === 'resort') renderModal();
       break;
     }
     case 'upgrade-staff': {
+      e.stopPropagation();
       const snap = captureSnapshot(state);
       const res = upgradeStaff(state, val);
       if (res.ok) {
@@ -2814,6 +2926,7 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'assign-staff-zone': {
+      e.stopPropagation();
       const s = state.staff.find((x) => x.id === val);
       if (s) {
         state.assigningStaffZoneId = s.id;
@@ -2831,6 +2944,7 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'clear-staff-zone': {
+      e.stopPropagation();
       const s = state.staff.find((x) => x.id === val);
       if (s) {
         const snap = captureSnapshot(state);
@@ -2847,6 +2961,43 @@ document.addEventListener('click', (e) => {
       }
       break;
     }
+    case 'select-staff-dock': {
+      const s = state.staff.find((x) => x.id === val);
+      if (s) {
+        state.selectedStaffId = s.id;
+        state.selectedEntityId = null;
+        state.selectedTool = 'select';
+        centerCameraOnGrid(s.x, s.y);
+        renderHud();
+        showToast(`${s.name} (${getStaffRoleLabel(s.role)}) selected.`);
+      }
+      break;
+    }
+    case 'staff-dock-filter':
+      staffDockFilter = (val as 'all' | StaffRole) || 'all';
+      renderHud();
+      break;
+    case 'toggle-ui-theme':
+      state.settings.uiTheme = state.settings.uiTheme === 'light' ? 'dark' : 'light';
+      writeUiPref('cozy_golf_ui_theme', state.settings.uiTheme);
+      syncUiTheme();
+      renderHud();
+      if (modal === 'settings') renderModal();
+      showToast(state.settings.uiTheme === 'light' ? 'Light Ivory theme enabled.' : 'Dark Emerald theme enabled.');
+      break;
+    case 'toggle-dock-pin': {
+      const next = state.settings.dockPinned === false;
+      state.settings.dockPinned = next;
+      if (next) dockCollapsed = false;
+      writeUiPref('cozy_golf_dock_pinned', next ? '1' : '0');
+      renderHud();
+      showToast(next ? 'Bottom menu pinned open.' : 'Bottom menu auto-hides — hover bottom edge to open.');
+      break;
+    }
+    case 'toggle-dock-collapse':
+      dockCollapsed = !dockCollapsed;
+      renderHud();
+      break;
     case 'cancel-staff-zone':
       state.assigningStaffZoneId = null;
       showToast('Patrol area assignment cancelled.');

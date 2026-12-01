@@ -303,6 +303,10 @@ window.addEventListener('keydown', (e) => {
     if (modal !== 'none') {
       modal = 'none';
       renderModal();
+    } else if (state.assigningStaffZoneId) {
+      state.assigningStaffZoneId = null;
+      showToast('Patrol area assignment cancelled.');
+      renderHud();
     } else if (state.movingBuildingId) {
       state.movingBuildingId = null;
       showToast('Move cancelled.');
@@ -456,7 +460,7 @@ function pickEntityAtScreen(
   sx: number,
   sy: number
 ): { kind: 'building' | 'staff'; id: string; name: string; area: number } | null {
-  if (s.playMode.active || s.selectedTool !== 'select' || s.movingBuildingId) return null;
+  if (s.playMode.active || s.selectedTool !== 'select' || s.movingBuildingId || s.assigningStaffZoneId) return null;
   syncIsoView(s);
   const vw = window.innerWidth;
   const vh = window.innerHeight;
@@ -869,10 +873,11 @@ function renderSelectionCard(): string {
         : s.role === 'drinkcart'
         ? 'Serves hungry/tired golfers; +10 mood.'
         : 'Calms nearby golfers; improves pace & mood.';
+    const hasZone = typeof s.patrolX === 'number' && typeof s.patrolY === 'number';
     return `<div class="selection-card" data-selection="staff" role="dialog" aria-label="${escapeHtml(s.name)} details">
     <div class="selection-head">
       ${SVG_ICONS[staffIconKey(s.role)]}
-      <div class="selection-title"><strong>${escapeHtml(s.name)}${renderLevelPips(lv, 5)}</strong><span>${getStaffRoleLabel(s.role)} • Level ${lv}</span></div>
+      <div class="selection-title"><strong>${escapeHtml(s.name)}${renderLevelPips(lv, 5)}</strong><span>${getStaffRoleLabel(s.role)} • Level ${lv} • ${hasZone ? 'Patrol Area' : 'Free Roam'}</span></div>
       <button class="btn sq-btn-xs" data-action="close-selection" title="Close selection">${SVG_ICONS.close}</button>
     </div>
     <div class="selection-desc">${desc}</div>
@@ -880,7 +885,7 @@ function renderSelectionCard(): string {
       <div><span>Income</span><strong>${rev ? `+$${rev} / service` : 'None'}</strong></div>
       <div><span>Wage</span><strong class="stat-cost">-$${s.wage.toLocaleString()}/day</strong></div>
       <div><span>Level</span><strong>${lv} / 5</strong></div>
-      <div><span>Role</span><strong>${getStaffRoleLabel(s.role)}</strong></div>
+      <div><span>Mode</span><strong>${hasZone ? `Area (${Math.round(s.patrolX!)},${Math.round(s.patrolY!)})` : 'Free Roam'}</strong></div>
     </div>
     <div class="selection-history">
       <button class="btn dock-history-btn" data-action="undo" ${undoDisabled}>${SVG_ICONS.undo} Undo</button>
@@ -888,6 +893,8 @@ function renderSelectionCard(): string {
     </div>
     <div class="selection-actions">
       ${lv < 5 ? `<button class="btn btn-primary" data-action="upgrade-staff" data-val="${escapeHtml(s.id)}">${SVG_ICONS.staff} Upgrade · $${getStaffUpgradeCost(s.role, lv).toLocaleString()}</button>` : '<span class="selection-max">MAX LEVEL</span>'}
+      <button class="btn ${state.assigningStaffZoneId === s.id ? 'btn-gold' : ''}" data-action="assign-staff-zone" data-val="${escapeHtml(s.id)}">⌖ Set Area</button>
+      <button class="btn" data-action="clear-staff-zone" data-val="${escapeHtml(s.id)}" ${hasZone ? '' : 'disabled'}>🌐 Free Roam</button>
       <button class="btn btn-danger" data-action="fire" data-val="${escapeHtml(s.id)}">${SVG_ICONS.fire} Fire</button>
       <button class="btn" data-action="close-selection">${SVG_ICONS.close} Done</button>
     </div>
@@ -898,6 +905,11 @@ function renderSelectionCard(): string {
 }
 
 function renderMoveBanner(): string {
+  if (state.assigningStaffZoneId) {
+    const s = state.staff.find((x) => x.id === state.assigningStaffZoneId);
+    if (!s) return '';
+    return `<div class="move-banner">⌖<strong>Set Patrol Area: ${escapeHtml(s.name)}</strong><span>Click on the course to assign patrol center</span><button class="btn" data-action="cancel-staff-zone">Cancel</button></div>`;
+  }
   if (!state.movingBuildingId) return '';
   const b = state.buildings.find((x) => x.id === state.movingBuildingId);
   if (!b) return '';
@@ -1879,9 +1891,11 @@ function renderModal(): void {
                   ${
                     isOpen
                       ? `<div class="resort-row-details">
-                          <span>Wage: <strong style="color:#ffadad">-$${s.wage}/d</strong> • ${rev ? `Sales: <strong style="color:#8effb4">+$${rev}/srv</strong>` : 'Course Support'}</span>
-                          <div style="display:flex;gap:5px">
-                            <button class="btn btn-mini" data-action="focus-staff" data-val="${escapeHtml(s.id)}">⌖ Locate</button>
+                          <span>Wage: <strong style="color:#ffadad">-$${s.wage}/d</strong> • ${rev ? `Sales: <strong style="color:#8effb4">+$${rev}/srv</strong>` : 'Course Support'} • <strong>${typeof s.patrolX === 'number' ? 'Patrol Area' : 'Free Roam'}</strong></span>
+                          <div style="display:flex;gap:5px;flex-wrap:wrap">
+                            <button class="btn btn-mini" data-action="assign-staff-zone" data-val="${escapeHtml(s.id)}">⌖ Set Area</button>
+                            ${typeof s.patrolX === 'number' ? `<button class="btn btn-mini" data-action="clear-staff-zone" data-val="${escapeHtml(s.id)}">🌐 Free Roam</button>` : ''}
+                            <button class="btn btn-mini" data-action="focus-staff" data-val="${escapeHtml(s.id)}">Locate</button>
                             <button class="btn btn-danger btn-mini" data-action="fire" data-val="${escapeHtml(s.id)}">Fire</button>
                           </div>
                         </div>`
@@ -2735,6 +2749,45 @@ document.addEventListener('click', (e) => {
       }
       break;
     }
+    case 'assign-staff-zone': {
+      const s = state.staff.find((x) => x.id === val);
+      if (s) {
+        state.assigningStaffZoneId = s.id;
+        state.movingBuildingId = null;
+        state.selectedStaffId = s.id;
+        state.selectedEntityId = null;
+        state.selectedTool = 'select';
+        if (modal !== 'none') {
+          modal = 'none';
+          renderModal();
+        }
+        renderHud();
+        showToast(`Click on the course to assign patrol area for ${s.name}.`);
+      }
+      break;
+    }
+    case 'clear-staff-zone': {
+      const s = state.staff.find((x) => x.id === val);
+      if (s) {
+        const snap = captureSnapshot(state);
+        s.patrolX = undefined;
+        s.patrolY = undefined;
+        s.patrolRadius = undefined;
+        s.waypoints = undefined;
+        if (state.assigningStaffZoneId === s.id) state.assigningStaffZoneId = null;
+        pushUndoSnapshot(snap);
+        window.__cozyGolfDirty = true;
+        showToast(`${s.name} switched to Free Roam.`);
+        renderHud();
+        if (modal === 'resort') renderModal();
+      }
+      break;
+    }
+    case 'cancel-staff-zone':
+      state.assigningStaffZoneId = null;
+      showToast('Patrol area assignment cancelled.');
+      renderHud();
+      break;
     case 'focus-building': {
       const b = state.buildings.find((x) => x.id === val);
       if (b) {

@@ -427,9 +427,10 @@ function stepDayAndEconomy(state: GameState, dt: number): void {
     const demand = Math.max(0.15, Math.min(2.2, priceRatio * (0.6 + state.economy.courseRating * 0.25)));
 
     spawnAccumulator += dt * demand;
-    const spawnInterval = Math.max(6.0, 12.5 - state.economy.courseRating * 1.3);
+    const extraClubhouses = Math.max(0, state.buildings.filter((b) => b.type === 'clubhouse').length - 1);
+    const spawnInterval = Math.max(4.0, 12.5 - state.economy.courseRating * 1.3 - extraClubhouses * 0.9);
     const hole1Queue = state.golfers.filter((g) => g.currentHoleIndex === 0 && g.strokesOnHole === 0).length;
-    if (spawnAccumulator >= spawnInterval && state.golfers.length < cap && hole1Queue < 2) {
+    if (spawnAccumulator >= spawnInterval && state.golfers.length < cap && hole1Queue < 2 + Math.min(2, extraClubhouses)) {
       spawnAccumulator = 0;
       spawnGolfer(state);
     }
@@ -440,11 +441,20 @@ function stepDayAndEconomy(state: GameState, dt: number): void {
     const { buildingUpkeep, staffWages, turfUpkeep } = getDailyUpkeepBreakdown(state);
     const totalUpkeep = buildingUpkeep + turfUpkeep;
 
-    const villaIncome = state.buildings.filter((b) => b.type === 'country_home').length * 140;
-    const amenityTotal = state.economy.todayAmenityIncome + villaIncome;
+    let passiveBuildingIncome = 0;
+    for (const b of state.buildings) {
+      const lv = b.level || 1;
+      if (b.type === 'country_home') passiveBuildingIncome += Math.round(140 * (1 + (lv - 1) * 0.25));
+      else if (b.type === 'hotel') passiveBuildingIncome += Math.round(160 * (1 + (lv - 1) * 0.3));
+      else if (b.type === 'casino') passiveBuildingIncome += Math.round(210 * (1 + (lv - 1) * 0.35));
+      else if (b.type === 'marina') passiveBuildingIncome += Math.round(130 * (1 + (lv - 1) * 0.28));
+      else if (b.type === 'castle') passiveBuildingIncome += Math.round(180 * (1 + (lv - 1) * 0.3));
+      else if (b.type === 'driving_range') passiveBuildingIncome += Math.round(85 * (1 + (lv - 1) * 0.25));
+    }
+    const amenityTotal = state.economy.todayAmenityIncome + passiveBuildingIncome;
     const todayPrize = Math.round(state.economy.todayTournamentPrize || 0);
     const net = state.economy.todayGreensFees + amenityTotal + todayPrize - totalUpkeep - staffWages;
-    state.economy.cash += villaIncome - totalUpkeep - staffWages;
+    state.economy.cash += passiveBuildingIncome - totalUpkeep - staffWages;
 
     state.economy.ledger.unshift({
       day: state.economy.day,
@@ -486,11 +496,14 @@ function spawnGolfer(state: GameState): void {
   const startX = ch ? ch.x + ch.size * 0.5 : state.holes[0].teeX;
   const startY = ch ? ch.y + ch.size * 0.5 : state.holes[0].teeY;
 
-  const hasCartBarn = state.buildings.some((b) => b.type === 'cart_garage');
-  const rentsCart = hasCartBarn && Math.random() < 0.7;
+  const cartBarns = state.buildings.filter((b) => b.type === 'cart_garage');
+  const cartChance = cartBarns.length > 0 ? Math.min(0.95, 0.65 + (cartBarns.length - 1) * 0.12) : 0;
+  const rentsCart = cartBarns.length > 0 && Math.random() < cartChance;
+  const avgCartLv =
+    cartBarns.length > 0 ? cartBarns.reduce((a, b) => a + (b.level || 1), 0) / cartBarns.length : 1;
 
   const fee = state.economy.greensFee;
-  const cartFee = rentsCart ? 25 : 0;
+  const cartFee = rentsCart ? Math.round(25 + (avgCartLv - 1) * 6 + Math.min(20, (cartBarns.length - 1) * 5)) : 0;
   state.economy.cash += fee + cartFee;
   state.economy.todayGreensFees += fee;
   state.economy.todayAmenityIncome += cartFee;
@@ -1019,6 +1032,23 @@ function stepStaff(state: GameState, dt: number): void {
       s.waypoints = undefined;
       s.animPhase += dt * 0.6;
       const lv = s.level || 1;
+      const hasZone = typeof s.patrolX === 'number' && typeof s.patrolY === 'number';
+      const zX = s.patrolX ?? s.x;
+      const zY = s.patrolY ?? s.y;
+      const zR = s.patrolRadius ?? 7;
+      const inZone = (x: number, y: number) => !hasZone || Math.hypot(x - zX, y - zY) <= zR;
+
+      const pickZoneWalkable = () => {
+        const pool = state.tiles.filter(
+          (t) =>
+            t.owned &&
+            (t.terrain !== 'water' || t.prop.startsWith('bridge')) &&
+            !t.buildingId &&
+            inZone(t.x + 0.5, t.y + 0.5)
+        );
+        return pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : null;
+      };
+
       if (s.role === 'groundskeeper') {
         for (let oy = -2; oy <= 2; oy++) {
           for (let ox = -2; ox <= 2; ox++) {
@@ -1026,18 +1056,22 @@ function stepStaff(state: GameState, dt: number): void {
             if (tile) tile.wear = Math.max(0, tile.wear - 0.65 * (1 + (lv - 1) * 0.35));
           }
         }
-        let target = state.tiles.find((t) => t.owned && t.terrain !== 'water' && t.wear > 0.2);
+        let target = state.tiles.find(
+          (t) => t.owned && t.terrain !== 'water' && t.wear > 0.2 && inZone(t.x + 0.5, t.y + 0.5)
+        );
         if (!target) {
-          const fw = state.tiles.filter((t) => t.owned && (t.terrain === 'fairway' || t.terrain === 'green'));
-          target = fw[Math.floor(Math.random() * fw.length)];
+          const fw = state.tiles.filter(
+            (t) => t.owned && (t.terrain === 'fairway' || t.terrain === 'green') && inZone(t.x + 0.5, t.y + 0.5)
+          );
+          target = fw.length > 0 ? fw[Math.floor(Math.random() * fw.length)] : pickZoneWalkable() || undefined;
         }
         if (target) {
           s.targetX = target.x + 0.5;
           s.targetY = target.y + 0.5;
         }
       } else if (s.role === 'drinkcart') {
-        const needy = state.golfers.find((g) => g.hunger > 35 || g.energy < 70);
-        if (needy && Math.hypot(needy.x - s.x, needy.y - s.y) < 2.2) {
+        const needy = state.golfers.find((g) => (g.hunger > 35 || g.energy < 70) && Math.hypot(g.x - s.x, g.y - s.y) < 2.2);
+        if (needy) {
           const rev = Math.round(14 * (1 + (lv - 1) * 0.25));
           needy.hunger = Math.max(0, needy.hunger - 55);
           needy.energy = Math.min(100, needy.energy + 35);
@@ -1046,10 +1080,20 @@ function stepStaff(state: GameState, dt: number): void {
           state.economy.cash += rev;
           state.economy.todayAmenityIncome += rev;
         }
-        const rndG = state.golfers[Math.floor(Math.random() * state.golfers.length)];
-        if (rndG) {
-          s.targetX = rndG.x;
-          s.targetY = rndG.y;
+        const zoneNeedy = state.golfers
+          .filter((g) => (g.hunger > 35 || g.energy < 70) && inZone(g.x, g.y))
+          .sort((a, b) => Math.hypot(a.x - s.x, a.y - s.y) - Math.hypot(b.x - s.x, b.y - s.y));
+        const zoneAny = state.golfers.filter((g) => inZone(g.x, g.y));
+        const nextG = zoneNeedy[0] || (zoneAny.length > 0 ? zoneAny[Math.floor(Math.random() * zoneAny.length)] : null);
+        if (nextG) {
+          s.targetX = nextG.x;
+          s.targetY = nextG.y;
+        } else if (hasZone) {
+          const zt = pickZoneWalkable();
+          if (zt) {
+            s.targetX = zt.x + 0.5;
+            s.targetY = zt.y + 0.5;
+          }
         }
       } else if (s.role === 'marshal') {
         for (const g of state.golfers) {
@@ -1057,10 +1101,17 @@ function stepStaff(state: GameState, dt: number): void {
             g.mood = Math.min(100, g.mood + 4 * (1 + (lv - 1) * 0.3));
           }
         }
-        const h = state.holes[Math.floor(Math.random() * state.holes.length)];
+        const zoneHoles = state.holes.filter((h) => inZone(h.teeX + 0.5, h.teeY + 0.5) || inZone(h.greenX + 0.5, h.greenY + 0.5));
+        const h = zoneHoles.length > 0 ? zoneHoles[Math.floor(Math.random() * zoneHoles.length)] : null;
         if (h) {
           s.targetX = h.teeX + 0.5;
           s.targetY = h.teeY + 0.5;
+        } else if (hasZone) {
+          const zt = pickZoneWalkable();
+          if (zt) {
+            s.targetX = zt.x + 0.5;
+            s.targetY = zt.y + 0.5;
+          }
         }
       }
     } else {
@@ -1332,13 +1383,30 @@ function stepGolfers(state: GameState, dt: number): void {
       g.stateTimer -= dt;
       if (g.stateTimer <= 0) {
         const wantSnack = g.hunger > 55;
-        const wantShop = g.mood > 75 && Math.random() < 0.25;
-        const bldg = wantSnack
-          ? state.buildings.find((b) => b.type === 'snackbar')
+        const wantShop = g.mood > 70 && Math.random() < 0.32;
+        const candidates = wantSnack
+          ? state.buildings.filter((b) => b.type === 'snackbar')
           : wantShop
-          ? state.buildings.find((b) => b.type === 'proshop' || b.type === 'hotel' || b.type === 'casino')
-          : null;
-        if (bldg && Math.hypot(bldg.x - g.x, bldg.y - g.y) < 16) {
+          ? state.buildings.filter(
+              (b) =>
+                b.type === 'proshop' ||
+                b.type === 'hotel' ||
+                b.type === 'casino' ||
+                b.type === 'marina' ||
+                b.type === 'castle' ||
+                b.type === 'driving_range'
+            )
+          : [];
+        let bldg: typeof state.buildings[number] | null = null;
+        let bestDist = 22;
+        for (const cand of candidates) {
+          const d = Math.hypot(cand.x + cand.size * 0.5 - g.x, cand.y + cand.size * 0.5 - g.y);
+          if (d < bestDist) {
+            bestDist = d;
+            bldg = cand;
+          }
+        }
+        if (bldg) {
           g.targetAmenityId = bldg.id;
           g.state = 'visiting_amenity';
         } else if (g.currentHoleIndex < state.holes.length) {
@@ -1355,7 +1423,9 @@ function stepGolfers(state: GameState, dt: number): void {
       }
       if (walkToward(b.x + b.size * 0.5, b.y + b.size * 0.5)) {
         const info = BUILDING_INFO[b.type];
-        const fee = Math.round(info.visitFee * (1 + ((b.level || 1) - 1) * 0.3));
+        const sameTypeCount = state.buildings.filter((x) => x.type === b.type).length;
+        const synergyMult = 1 + Math.min(0.4, (sameTypeCount - 1) * 0.08);
+        const fee = Math.round(info.visitFee * (1 + ((b.level || 1) - 1) * 0.3) * synergyMult);
         state.economy.cash += fee;
         state.economy.todayAmenityIncome += fee;
         g.moneySpent += fee;

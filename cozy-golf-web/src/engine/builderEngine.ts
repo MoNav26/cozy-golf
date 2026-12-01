@@ -112,6 +112,24 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
 
   const tool = state.selectedTool;
 
+  if (state.assigningStaffZoneId) {
+    const s = state.staff.find((x) => x.id === state.assigningStaffZoneId);
+    if (!s) {
+      state.assigningStaffZoneId = null;
+    } else if (!tile.owned || (tile.terrain === 'water' && !tile.prop.startsWith('bridge'))) {
+      return { changed: false, message: 'Click on owned land to assign a patrol area.' };
+    } else {
+      s.patrolX = tx + 0.5;
+      s.patrolY = ty + 0.5;
+      s.patrolRadius = s.patrolRadius || 7;
+      s.targetX = s.patrolX;
+      s.targetY = s.patrolY;
+      s.waypoints = undefined;
+      state.assigningStaffZoneId = null;
+      return { changed: true, message: `Assigned patrol area for ${s.name}.` };
+    }
+  }
+
   if (state.movingBuildingId) {
     const b = state.buildings.find((x) => x.id === state.movingBuildingId);
     if (!b) {
@@ -379,7 +397,7 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
           if (!ft.prop.startsWith('bridge')) refundAndClearProp(state, ft);
         } else {
           if (ft.elevation === 0) ft.elevation = 1;
-          if (terrain === 'fairway' || terrain === 'sand' || terrain === 'path') {
+          if (terrain === 'fairway' || terrain === 'sand') {
             refundAndClearProp(state, ft);
           }
         }

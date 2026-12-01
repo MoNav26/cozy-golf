@@ -2027,6 +2027,24 @@ function drawSelectionOverlay(
     ctx.ellipse(pos.sx, pos.sy, r, r * 0.48, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+
+    if (typeof s.patrolX === 'number' && typeof s.patrolY === 'number') {
+      const zElev = getInterpolatedElevation(state, s.patrolX, s.patrolY);
+      const zPos = gridToScreen(s.patrolX, s.patrolY, zElev, cam, w, h);
+      const rad = (s.patrolRadius ?? 7) * 32 * cam.zoom;
+      ctx.strokeStyle = '#6ce89c';
+      ctx.fillStyle = 'rgba(70, 220, 126, 0.1)';
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.ellipse(zPos.sx, zPos.sy, rad, rad * 0.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#8effb4';
+      ctx.beginPath();
+      ctx.arc(zPos.sx, zPos.sy, 4 * cam.zoom, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.restore();
 }
@@ -2347,6 +2365,28 @@ function drawHoverCursor(
     ctx.closePath();
     ctx.stroke();
   };
+
+  if (state.assigningStaffZoneId) {
+    const s = state.staff.find((x) => x.id === state.assigningStaffZoneId);
+    if (s) {
+      const t = getTile(state, hoverTile.x, hoverTile.y);
+      const ok = Boolean(t && t.owned && (t.terrain !== 'water' || t.prop.startsWith('bridge')));
+      const elev = getInterpolatedElevation(state, hoverTile.x + 0.5, hoverTile.y + 0.5);
+      const pos = gridToScreen(hoverTile.x + 0.5, hoverTile.y + 0.5, elev, cam, w, h);
+      const rad = (s.patrolRadius ?? 7) * 32 * cam.zoom;
+      ctx.save();
+      ctx.strokeStyle = ok ? '#6ce89c' : '#ff6b6b';
+      ctx.fillStyle = ok ? 'rgba(70, 220, 126, 0.14)' : 'rgba(235, 72, 72, 0.18)';
+      ctx.lineWidth = Math.max(1.5, 2 * cam.zoom);
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.ellipse(pos.sx, pos.sy, rad, rad * 0.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+  }
 
   if (state.movingBuildingId) {
     const mb = state.buildings.find((x) => x.id === state.movingBuildingId);

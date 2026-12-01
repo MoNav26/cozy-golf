@@ -183,6 +183,9 @@ export interface StaffMember {
   wage: number;
   animPhase: number;
   waypoints?: Array<{ x: number; y: number }>;
+  patrolX?: number;
+  patrolY?: number;
+  patrolRadius?: number;
 }
 
 export type GolferPersonality = 'Weekend' | 'Pro' | 'Wealthy' | 'Critic' | 'Celebrity' | 'Architect';
@@ -462,6 +465,7 @@ export interface GameState {
   selectedEntityId: string | null;
   selectedStaffId: string | null;
   movingBuildingId: string | null;
+  assigningStaffZoneId?: string | null;
   uiFanOpen: boolean;
   news: NewsItem[];
 }

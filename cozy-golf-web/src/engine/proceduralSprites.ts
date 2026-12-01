@@ -899,120 +899,143 @@ class ProceduralSpriteStore {
     }
 
     if (prop === 'pagoda') {
-      drawShadow(46, 20, 10, 5);
-      // Extruded 3D stone foundation plinth
-      poly([[cx - 30, gy - 1], [cx, gy + 14], [cx, gy + 20], [cx - 30, gy + 5]], '#7c7568', '#524d44', 0.9);
-      poly([[cx, gy + 14], [cx + 30, gy - 1], [cx + 30, gy + 5], [cx, gy + 20]], '#635d52', '#47423a', 0.9);
-      poly([[cx, gy + 14], [cx - 30, gy - 1], [cx, gy - 16], [cx + 30, gy - 1]], '#a8a090', '#635d52', 1);
+      drawShadow(44, 19, 9, 5);
+      // Extruded 3D stone foundation plinth centered squarely under tier 0
+      const plW = 30;
+      const plY = gy + 2;
+      poly([[cx - plW, plY], [cx, plY + plW * 0.5], [cx, plY + plW * 0.5 + 7], [cx - plW, plY + 7]], '#8a8274', '#524d44', 0.9);
+      poly([[cx, plY + plW * 0.5], [cx + plW, plY], [cx + plW, plY + 7], [cx, plY + plW * 0.5 + 7]], '#6b6458', '#47423a', 0.9);
+      poly([[cx, plY + plW * 0.5], [cx - plW, plY], [cx, plY - plW * 0.5], [cx + plW, plY]], '#b5ad9c', '#635d52', 0.9);
 
-      let topApexY = gy - 114;
+      // 3 stepped architectural tiers with true 4-sided isometric curved hip roofs
+      let topApexY = gy - 110;
       for (let tier = 0; tier < 3; tier++) {
-        const ty = gy - 4 - tier * 36;
-        const w = 24 - tier * 4.5;
-        const h = 23 - tier * 2;
-        poly([[cx - w, ty - w * 0.5], [cx, ty], [cx, ty - h], [cx - w, ty - w * 0.5 - h]], '#f3ead4');
-        poly([[cx, ty], [cx + w, ty - w * 0.5], [cx + w, ty - w * 0.5 - h], [cx, ty - h]], '#d1c3a5');
+        const baseY = gy + 9 - tier * 33;
+        const w = 22 - tier * 3.8;
+        const h = 21 - tier * 2.2;
 
-        // Shoji lattice windows & ground-tier crimson doorway
+        // Left (sunlit) and right (shaded) isometric walls seated flush on base
+        poly([[cx - w, baseY - w * 0.5], [cx, baseY], [cx, baseY - h], [cx - w, baseY - w * 0.5 - h]], '#f5edd8', '#b8a88a', 0.7);
+        poly([[cx, baseY], [cx + w, baseY - w * 0.5], [cx + w, baseY - w * 0.5 - h], [cx, baseY - h]], '#d8cbb0', '#9c8f76', 0.7);
+
+        // Warm wood/shoji windows & crimson ground doorway
         if (tier === 0) {
           poly(
-            [[cx - 10, ty - 5], [cx - 3, ty - 1.5], [cx - 3, ty - 15], [cx - 10, ty - 18.5]],
-            '#4a2518',
+            [[cx - 12, baseY - 6], [cx - 4, baseY - 2], [cx - 4, baseY - 15], [cx - 12, baseY - 19]],
+            '#4a2216',
             '#b82e28',
             1.2
           );
-          ctx.fillStyle = 'rgba(255, 220, 128, 0.85)';
+          ctx.fillStyle = 'rgba(255, 224, 138, 0.9)';
           ctx.beginPath();
-          ctx.arc(cx - 6.5, ty - 14.5, 1.8, 0, Math.PI * 2);
+          ctx.arc(cx - 8, baseY - 14.5, 1.7, 0, Math.PI * 2);
           ctx.fill();
           poly(
-            [[cx + 5, ty - 2.5], [cx + 15, ty - 7.5], [cx + 15, ty - 16], [cx + 5, ty - 11]],
-            'rgba(255, 226, 150, 0.72)',
+            [[cx + 5, baseY - 2.5], [cx + 15, baseY - 7.5], [cx + 15, baseY - 15.5], [cx + 5, baseY - 10.5]],
+            'rgba(255, 226, 150, 0.75)',
             '#6e472b',
             1
           );
         } else {
           poly(
-            [[cx - w * 0.7, ty - w * 0.35 - 4], [cx - w * 0.25, ty - w * 0.125 - 4], [cx - w * 0.25, ty - w * 0.125 - h * 0.68], [cx - w * 0.7, ty - w * 0.35 - h * 0.68]],
-            'rgba(255, 226, 150, 0.68)',
+            [[cx - w * 0.72, baseY - w * 0.36 - 3], [cx - w * 0.24, baseY - w * 0.12 - 3], [cx - w * 0.24, baseY - w * 0.12 - h * 0.68], [cx - w * 0.72, baseY - w * 0.36 - h * 0.68]],
+            'rgba(255, 228, 156, 0.75)',
             '#7a4e2d',
             0.9
           );
           poly(
-            [[cx + w * 0.25, ty - w * 0.125 - 4], [cx + w * 0.7, ty - w * 0.35 - 4], [cx + w * 0.7, ty - w * 0.35 - h * 0.68], [cx + w * 0.25, ty - w * 0.125 - h * 0.68]],
-            'rgba(255, 220, 140, 0.55)',
+            [[cx + w * 0.24, baseY - w * 0.12 - 3], [cx + w * 0.72, baseY - w * 0.36 - 3], [cx + w * 0.72, baseY - w * 0.36 - h * 0.68], [cx + w * 0.24, baseY - w * 0.12 - h * 0.68]],
+            'rgba(255, 218, 136, 0.58)',
             '#6e472b',
             0.9
           );
         }
 
-        // Crimson corner pillars & upper frieze beam
+        // Crimson corner pillars & upper eave beam
         ctx.strokeStyle = '#b82e28';
-        ctx.lineWidth = 2.2;
+        ctx.lineWidth = 2.0;
         ctx.beginPath();
-        ctx.moveTo(cx - w, ty - w * 0.5);
-        ctx.lineTo(cx - w, ty - w * 0.5 - h);
-        ctx.moveTo(cx, ty);
-        ctx.lineTo(cx, ty - h);
-        ctx.moveTo(cx + w, ty - w * 0.5);
-        ctx.lineTo(cx + w, ty - w * 0.5 - h);
+        ctx.moveTo(cx - w, baseY - w * 0.5);
+        ctx.lineTo(cx - w, baseY - w * 0.5 - h);
+        ctx.moveTo(cx, baseY);
+        ctx.lineTo(cx, baseY - h);
+        ctx.moveTo(cx + w, baseY - w * 0.5);
+        ctx.lineTo(cx + w, baseY - w * 0.5 - h);
         ctx.stroke();
 
-        const rw = w + 14;
-        const ry = ty - h + 3;
-        topApexY = ry - 22;
-        const roofG = ctx.createLinearGradient(cx - rw, ry - 18, cx + rw, ry + 8);
-        roofG.addColorStop(0, '#4a5d6c');
-        roofG.addColorStop(0.5, '#303b45');
-        roofG.addColorStop(1, '#1b2229');
-        ctx.fillStyle = roofG;
+        // True 4-sided isometric hip pagoda roof with subtle upturned eaves
+        const rw = w + 11;
+        const eaveY = baseY - h + 2;
+        const tipLift = 4.2;
+        const apexY = eaveY - rw * 0.5 - (tier === 2 ? 15 : 12);
+        topApexY = apexY;
+        const ptL: [number, number] = [cx - rw, eaveY - rw * 0.5 - tipLift];
+        const ptF: [number, number] = [cx, eaveY + 1];
+        const ptR: [number, number] = [cx + rw, eaveY - rw * 0.5 - tipLift];
+        const ptB: [number, number] = [cx, eaveY - rw];
+        const ptA: [number, number] = [cx, apexY];
+
+        // Dark crimson/wood under-eave fascia shadow strip
+        poly([ptL, ptF, [ptF[0], ptF[1] + 3.2], [ptL[0] + 2, ptL[1] + 3.2]], '#6b1d19');
+        poly([ptF, ptR, [ptR[0] - 2, ptR[1] + 3.2], [ptF[0], ptF[1] + 3.2]], '#4d1411');
+
+        // Back roof slopes (subtle silhouette behind apex)
+        poly([ptL, ptB, ptA], '#2b3640');
+        poly([ptB, ptR, ptA], '#202930');
+
+        // Front-left sunlit curved roof slope
+        ctx.fillStyle = '#475968';
         ctx.beginPath();
-        ctx.moveTo(cx - rw, ry - rw * 0.34 - 5);
-        ctx.quadraticCurveTo(cx - rw * 0.5, ry + 4, cx, ry + 8);
-        ctx.quadraticCurveTo(cx + rw * 0.5, ry + 4, cx + rw, ry - rw * 0.34 - 5);
-        ctx.quadraticCurveTo(cx + rw * 0.45, ry - 12, cx, topApexY);
-        ctx.quadraticCurveTo(cx - rw * 0.45, ry - 12, cx - rw, ry - rw * 0.34 - 5);
+        ctx.moveTo(ptL[0], ptL[1]);
+        ctx.quadraticCurveTo(cx - rw * 0.45, eaveY - 1, ptF[0], ptF[1]);
+        ctx.lineTo(ptA[0], ptA[1]);
+        ctx.quadraticCurveTo(cx - rw * 0.48, apexY + 8, ptL[0], ptL[1]);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = '#d9ae52';
-        ctx.lineWidth = 1.3;
-        ctx.stroke();
 
-        // Roof hip ridge ribs converging to apex
-        ctx.strokeStyle = 'rgba(224, 185, 98, 0.55)';
-        ctx.lineWidth = 1;
+        // Front-right shaded curved roof slope
+        ctx.fillStyle = '#2d3944';
         ctx.beginPath();
-        ctx.moveTo(cx, topApexY);
-        ctx.lineTo(cx, ry + 7);
-        ctx.moveTo(cx, topApexY);
-        ctx.quadraticCurveTo(cx - rw * 0.48, ry - 10, cx - rw, ry - rw * 0.34 - 5);
-        ctx.moveTo(cx, topApexY);
-        ctx.quadraticCurveTo(cx + rw * 0.48, ry - 10, cx + rw, ry - rw * 0.34 - 5);
+        ctx.moveTo(ptF[0], ptF[1]);
+        ctx.quadraticCurveTo(cx + rw * 0.45, eaveY - 1, ptR[0], ptR[1]);
+        ctx.quadraticCurveTo(cx + rw * 0.48, apexY + 8, ptA[0], ptA[1]);
+        ctx.closePath();
+        ctx.fill();
+
+        // Gold ridge & eave trim lines
+        ctx.strokeStyle = '#d9ae52';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(ptL[0], ptL[1]);
+        ctx.quadraticCurveTo(cx - rw * 0.45, eaveY - 1, ptF[0], ptF[1]);
+        ctx.quadraticCurveTo(cx + rw * 0.45, eaveY - 1, ptR[0], ptR[1]);
+        ctx.moveTo(ptA[0], ptA[1]);
+        ctx.lineTo(ptF[0], ptF[1]);
         ctx.stroke();
       }
 
-      // Solidly anchored golden sorin spire atop tier-2 roof apex (zero gap)
+      // Solidly anchored golden sorin finial atop tier-2 roof apex
       ctx.fillStyle = '#c99b38';
       ctx.beginPath();
-      ctx.ellipse(cx, topApexY + 1, 5.5, 2.6, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, topApexY + 1, 5, 2.3, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#e6bd53';
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.moveTo(cx, topApexY + 1);
-      ctx.lineTo(cx, topApexY - 26);
+      ctx.lineTo(cx, topApexY - 22);
       ctx.stroke();
       ctx.strokeStyle = '#ffe285';
-      ctx.lineWidth = 1.3;
-      for (const ryOff of [6, 11, 16]) {
+      ctx.lineWidth = 1.2;
+      for (const ryOff of [5, 9.5, 14]) {
         ctx.beginPath();
-        ctx.moveTo(cx - 3.6 + ryOff * 0.1, topApexY - ryOff);
-        ctx.lineTo(cx + 3.6 - ryOff * 0.1, topApexY - ryOff);
+        ctx.moveTo(cx - 3.2 + ryOff * 0.1, topApexY - ryOff);
+        ctx.lineTo(cx + 3.2 - ryOff * 0.1, topApexY - ryOff);
         ctx.stroke();
       }
       ctx.fillStyle = '#ffe588';
       ctx.beginPath();
-      ctx.arc(cx, topApexY - 27.5, 2.8, 0, Math.PI * 2);
+      ctx.arc(cx, topApexY - 23.5, 2.5, 0, Math.PI * 2);
       ctx.fill();
 
       this.propSprites.set(key, c);

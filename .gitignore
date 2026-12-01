@@ -15,3 +15,4 @@ original*
 # Tooling
 node_modules/
 .env
+dist/

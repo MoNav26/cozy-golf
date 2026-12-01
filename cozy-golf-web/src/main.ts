@@ -1,0 +1,2674 @@
+import './style.css';
+import { BIOMES, BUILDING_INFO, CLUBS, getUnlockMessage, isToolLocked, PROP_INFO, TERRAIN_INFO, TOURNAMENTS, YARDS_PER_TILE } from './data/catalog';
+import { originalAssets } from './engine/assetLoader';
+import { audioEngine } from './engine/audioEngine';
+import {
+  applyBuilderTool,
+  buyLandParcel,
+  demolishBuilding,
+  fireStaff,
+  getBuildingUpgradeCost,
+  getStaffRoleLabel,
+  getStaffUpgradeCost,
+  hireStaff,
+  lowerTerrainBrush,
+  removeTerrainBrush,
+  switchBiomeTheme,
+  upgradeBuilding,
+  upgradeStaff,
+} from './engine/builderEngine';
+import { isStandaloneEmbeddedBuild, safeStorageSet } from './engine/embeddedAssets';
+import { captureSnapshot, clearHistory, pushUndoSnapshot, redoState, undoState } from './engine/historyEngine';
+import { getInterpolatedElevation, gridToScreen, rotateGridForView, screenToGrid, syncIsoView } from './engine/isoMath';
+import {
+  createBlankResortState,
+  createInitialGameState,
+  createRandomResortState,
+  deserializeState,
+  getDailyUpkeepBreakdown,
+  getMaxGolferCapacity,
+  getTile,
+  serializeState,
+} from './engine/mapEngine';
+import {
+  advanceToNextPlayHole,
+  exitPlayMode,
+  getPlayerEffectiveLie,
+  getPlayerPowerMult,
+  getPlayerSweetSpotHalfWidth,
+  quickHitShot,
+  setPlayAim,
+  setPlayClub,
+  setPlayShotShape,
+  startPlayMode,
+  stepPlayMode,
+  takeDrivingRangeLesson,
+  triggerSwingStep,
+  upgradePlayerSkill,
+} from './engine/playModeEngine';
+import { clearProceduralBuildingCache } from './engine/proceduralBuildings';
+import { proceduralSprites } from './engine/proceduralSprites';
+import { renderGame, renderMinimapCanvas, resolveVisualMode } from './engine/renderer';
+import {
+  deleteAutosave,
+  deleteSlot,
+  formatSaveTime,
+  getAutosaveSummary,
+  getSlotSummary,
+  hasAnySave,
+  MAX_SAVE_SLOTS,
+  readAutosaveRaw,
+  readSlotRaw,
+  SAVE_KEY,
+  saveToSlot,
+  writeAutosave,
+} from './engine/saveManager';
+import { scaleSkillWithSoftCap, stepSimulation } from './engine/simulationEngine';
+import { vfxEngine } from './engine/vfxEngine';
+import type {
+  AssetMode,
+  BiomeTheme,
+  CameraState,
+  GameState,
+  PlayerSkillKey,
+  ShotShape,
+  StaffRole,
+  ToolCategory,
+  ToolId,
+} from './types';
+import { liePreviewSvg, SVG_ICONS, windCompassSvg } from './ui/icons';
+
+type ModalId = 'none' | 'welcome' | 'settings' | 'resort' | 'tournaments' | 'skills' | 'save' | 'load';
+
+let state: GameState = createInitialGameState('parkland', 'Emerald Valley Golf Resort');
+syncIsoView(state);
+let modal: ModalId = 'welcome';
+let hoverTile: { x: number; y: number } | null = null;
+let hoverToolId: ToolId | null = null;
+let drawerCollapsed = false;
+let mobileDrawerOpen = false;
+let isPanning = false;
+let isMinimapDragging = false;
+let isAimDragging = false;
+let isPainting = false;
+let desktopSelectClickPending = false;
+let rightDragMoved = false;
+let rightDownX = 0;
+let rightDownY = 0;
+let needsModalBgRender = true;
+let panStartX = 0;
+let panStartY = 0;
+let panCamStartX = 0;
+let panCamStartY = 0;
+let lastPaintedKey = '';
+let lastHudTick = 0;
+let lastWindDialKey = '';
+let toastTimer: number | null = null;
+
+interface ActivePointer {
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  maxMove: number;
+  pointerType: string;
+}
+const activePointers = new Map<number, ActivePointer>();
+let pinchStartDist = 0;
+let pinchLastMidX = 0;
+let pinchLastMidY = 0;
+let hadPinchGesture = false;
+let touchPaintTimer: number | null = null;
+
+const cam: CameraState = { x: 0, y: 360, zoom: 0.92 };
+
+const appEl = document.getElementById('app')!;
+const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+const ctx = canvas.getContext('2d')!;
+const hudRoot = document.getElementById('hud-root')!;
+const modalRoot = document.getElementById('modal-root')!;
+const toastRoot = document.getElementById('toast-root')!;
+
+originalAssets.loadAll();
+
+function resizeCanvas(): void {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.floor(window.innerWidth * dpr);
+  canvas.height = Math.floor(window.innerHeight * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  needsModalBgRender = true;
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+function centerCameraOnGrid(gx: number, gy: number): void {
+  syncIsoView(state);
+  const [rx, ry] = rotateGridForView(gx, gy);
+  cam.x = (rx - ry) * 32;
+  cam.y = (rx + ry) * 16 - 20;
+}
+centerCameraOnGrid(20, 22);
+
+function showToast(msg: string): void {
+  toastRoot.innerHTML = `<div class="toast">${escapeHtml(msg)}</div>`;
+  if (toastTimer) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toastRoot.innerHTML = '';
+  }, 2800);
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function formatClock(tod: number): string {
+  const totalMins = Math.floor(360 + tod * 14 * 60);
+  const h = Math.floor(totalMins / 60);
+  const m = totalMins % 60;
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${m.toString().padStart(2, '0')} ${ampm}`;
+}
+
+function windDirLabel(rad: number): string {
+  const dirs = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
+  const idx = Math.round((((rad % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI / 4)) % 8;
+  return dirs[idx];
+}
+
+function applyAssetMode(mode: AssetMode): void {
+  state.settings.assetMode = mode;
+  appEl.setAttribute('data-mode', resolveVisualMode(state));
+  audioEngine.syncMusic(state.theme, state.settings);
+  audioEngine.playSfx('ui_click', state.settings);
+  renderHud();
+  if (modal !== 'none') renderModal();
+  showToast('Modern stylized mode is always on.');
+}
+
+interface ToolItem {
+  id: ToolId;
+  cat: ToolCategory;
+  label: string;
+  cost: string;
+  desc: string;
+}
+
+const TOOL_CATALOG: ToolItem[] = [
+  { id: 'terrain_fairway', cat: 'terrain', label: 'Fairway', cost: `$${TERRAIN_INFO.fairway.cost}`, desc: 'Mowed fairway turf — clean lie (100%) and smooth roll.' },
+  { id: 'terrain_rough', cat: 'terrain', label: 'Rough', cost: `$${TERRAIN_INFO.rough.cost}`, desc: 'Standard grass rough — slight 82% lie penalty.' },
+  { id: 'terrain_deep_rough', cat: 'terrain', label: 'Deep Rough', cost: `$${TERRAIN_INFO.deep_rough.cost}`, desc: 'Thick fescue rough — 65% lie penalty & raises hole difficulty.' },
+  { id: 'terrain_sand', cat: 'terrain', label: 'Bunker', cost: `$${TERRAIN_INFO.sand.cost}`, desc: 'Auto-connecting sand trap — boosts Difficulty & Imaginativeness.' },
+  { id: 'terrain_water', cat: 'terrain', label: 'Water', cost: `$${TERRAIN_INFO.water.cost}`, desc: 'Scenic pond/lake — +3.5 Beauty & +1 penalty hazard.' },
+  { id: 'terrain_path', cat: 'terrain', label: 'Cart Path', cost: `$${TERRAIN_INFO.path.cost}`, desc: 'Curved stone path — speeds up golfer walking by +45%.' },
+  { id: 'terrain_flower', cat: 'terrain', label: 'Flowers', cost: `$${TERRAIN_INFO.flower.cost}`, desc: 'Botanical garden bed — huge +5.5 Beauty rating boost!' },
+  { id: 'terrain_rock', cat: 'terrain', label: 'Rocks', cost: `$${TERRAIN_INFO.rock.cost}`, desc: 'Natural rock outcrop — +2.2 Beauty & tough recovery lie.' },
+  { id: 'hole_tee', cat: 'holes', label: 'Classic Hole', cost: '$450', desc: 'Classic Straight Hole — click Tee, then click Green & Flag (4+ tiles away).' },
+  { id: 'hole_dogleg_l', cat: 'holes', label: 'Dogleg L', cost: '$650', desc: 'Dogleg Left — auto-routes a curving left fairway with corner bunker & trees!' },
+  { id: 'hole_dogleg_r', cat: 'holes', label: 'Dogleg R', cost: '$650', desc: 'Dogleg Right — auto-routes a curving right fairway with corner bunker & trees!' },
+  { id: 'hole_island', cat: 'holes', label: 'Island Green', cost: '$850', desc: 'Signature Island Green — surrounds the green with a lake & Stone Bridge!' },
+  { id: 'hole_split', cat: 'holes', label: 'Split Fairway', cost: '$650', desc: 'Risk/Reward Split Fairway — two routes divided by a central hazard!' },
+  { id: 'hole_delete', cat: 'holes', label: 'Remove Hole', cost: 'Free', desc: 'Click a Tee or Green to remove that hole.' },
+  { id: 'sculpt_raise', cat: 'sculpt', label: 'Raise Hill', cost: '$35', desc: 'Elevates smooth hillside terrain (+1 level) for dramatic shots.' },
+  { id: 'sculpt_lower', cat: 'sculpt', label: 'Lower Land', cost: '$35', desc: 'Carves valleys & basins (-1 level).' },
+  { id: 'sculpt_level', cat: 'sculpt', label: 'Flatten', cost: '$35', desc: 'Levels the brush area to its average elevation (1×1 flattens a 3×3 patch).' },
+  { id: 'prop_tree_auto', cat: 'scenery', label: 'Biome Tree', cost: '$70–$110', desc: 'Plants a random biome-matched tree (+4 Beauty, blocks low shots).' },
+  { id: 'prop_tree_maple', cat: 'scenery', label: 'Maple', cost: `$${PROP_INFO.tree_maple.cost}`, desc: 'Lush broadleaf maple (+3.5 Beauty).' },
+  { id: 'prop_tree_maple_red', cat: 'scenery', label: 'Red Maple', cost: `$${PROP_INFO.tree_maple_red.cost}`, desc: 'Vibrant autumn maple (+4.5 Beauty).' },
+  { id: 'prop_tree_pine', cat: 'scenery', label: 'Tall Pine', cost: `$${PROP_INFO.tree_pine.cost}`, desc: 'Tall evergreen pine (+3.8 Beauty).' },
+  { id: 'prop_tree_palm', cat: 'scenery', label: 'Palm', cost: `$${PROP_INFO.tree_palm.cost}`, desc: 'Swaying tropical palm (+4.2 Beauty).' },
+  { id: 'prop_tree_cactus', cat: 'scenery', label: 'Cactus', cost: `$${PROP_INFO.tree_cactus.cost}`, desc: 'Desert saguaro cactus (+3.6 Beauty).' },
+  { id: 'prop_bridge', cat: 'scenery', label: 'Stone Bridge', cost: `$${PROP_INFO.bridge.cost}`, desc: 'Auto-created where a path crosses water. Manual placement also works on water.' },
+  { id: 'prop_bridge_wood', cat: 'scenery', label: 'Wooden Bridge', cost: `$${PROP_INFO.bridge_wood.cost}`, desc: 'Warm timber bridge for water crossings.' },
+  { id: 'prop_bridge_rope', cat: 'scenery', label: 'Rope Bridge', cost: `$${PROP_INFO.bridge_rope.cost}`, desc: 'Simple rope-and-plank bridge for water crossings.' },
+  { id: 'prop_bench', cat: 'scenery', label: 'Bench', cost: `$${PROP_INFO.bench.cost}`, desc: 'Course-side rest bench (+2.0 Beauty).' },
+  { id: 'prop_windmill', cat: 'scenery', label: 'Windmill', cost: `$${PROP_INFO.windmill.cost}`, desc: 'Animated classic Windmill landmark (+14 Beauty!).' },
+  { id: 'prop_lighthouse', cat: 'scenery', label: 'Lighthouse', cost: `$${PROP_INFO.lighthouse.cost}`, desc: 'Coastal Lighthouse with beacon (+18 Beauty!).' },
+  { id: 'prop_pagoda', cat: 'scenery', label: 'Pagoda', cost: `$${PROP_INFO.pagoda.cost}`, desc: 'Zen Pagoda landmark (+16 Beauty!).' },
+  { id: 'prop_barn', cat: 'scenery', label: 'Barn', cost: `$${PROP_INFO.barn.cost}`, desc: 'Heritage Barn landmark (+11 Beauty!).' },
+  { id: 'bldg_snackbar', cat: 'buildings', label: 'Snack Bar', cost: `$${BUILDING_INFO.snackbar.cost}`, desc: BUILDING_INFO.snackbar.description },
+  { id: 'bldg_proshop', cat: 'buildings', label: 'Pro Shop', cost: `$${BUILDING_INFO.proshop.cost}`, desc: BUILDING_INFO.proshop.description },
+  { id: 'bldg_cart_garage', cat: 'buildings', label: 'Cart Barn', cost: `$${BUILDING_INFO.cart_garage.cost}`, desc: BUILDING_INFO.cart_garage.description },
+  { id: 'bldg_driving_range', cat: 'buildings', label: 'Range', cost: `$${BUILDING_INFO.driving_range.cost}`, desc: BUILDING_INFO.driving_range.description },
+  { id: 'bldg_country_home', cat: 'buildings', label: 'Villa', cost: `$${BUILDING_INFO.country_home.cost}`, desc: BUILDING_INFO.country_home.description },
+  { id: 'bldg_marina', cat: 'buildings', label: 'Marina', cost: `$${BUILDING_INFO.marina.cost}`, desc: BUILDING_INFO.marina.description },
+  { id: 'bldg_clubhouse', cat: 'buildings', label: 'Clubhouse', cost: `$${BUILDING_INFO.clubhouse.cost}`, desc: BUILDING_INFO.clubhouse.description },
+  { id: 'bldg_hotel', cat: 'buildings', label: 'Hotel', cost: `$${BUILDING_INFO.hotel.cost}`, desc: BUILDING_INFO.hotel.description },
+  { id: 'bldg_castle', cat: 'buildings', label: 'Manor', cost: `$${BUILDING_INFO.castle.cost}`, desc: BUILDING_INFO.castle.description },
+  { id: 'bldg_casino', cat: 'buildings', label: 'Casino', cost: `$${BUILDING_INFO.casino.cost}`, desc: BUILDING_INFO.casino.description },
+];
+
+function getToolDescription(toolId: ToolId): string {
+  if (toolId === 'select') {
+    return window.matchMedia('(pointer: coarse)').matches
+      ? 'Tap a building or employee to inspect • Drag to pan • Use Select to return.'
+      : 'Pan & Inspect — Click buildings or holes for details (press R to rotate selected building).';
+  }
+  if (toolId === 'rotate') {
+    return 'Rotate Building — Click or tap any placed building to spin it 90° through all 4 isometric views.';
+  }
+  if (toolId === 'bulldoze') {
+    return 'Bulldoze — Clear trees/buildings (50% refund) or restore rough terrain.';
+  }
+  const item = TOOL_CATALOG.find((t) => t.id === toolId);
+  if (item && toolId.startsWith('bldg_')) {
+    return `${item.label} (${item.cost}, ${state.buildingRotation * 90}° • Style ${state.buildingStyle + 1}) — ${item.desc} [R Rotate • T Style]`;
+  }
+  if (item && toolId.startsWith('prop_')) {
+    return `${item.label} (${item.cost}, ${state.buildingRotation * 90}°) — ${item.desc} [Press R to rotate]`;
+  }
+  if (item) {
+    return `${item.label} (${item.cost}) — ${item.desc}`;
+  }
+  return 'Select a tool to sculpt your resort.';
+}
+
+function handleUndoAction(): void {
+  if (!undoState(state)) {
+    showToast('Nothing to undo.');
+    return;
+  }
+  window.__cozyGolfDirty = true;
+  renderHud();
+  showToast('Undo.');
+}
+
+function handleRedoAction(): void {
+  if (!redoState(state)) {
+    showToast('Nothing to redo.');
+    return;
+  }
+  window.__cozyGolfDirty = true;
+  renderHud();
+  showToast('Redo.');
+}
+
+const keysHeld = new Set<string>();
+window.addEventListener('keydown', (e) => {
+  const tgt = e.target as HTMLElement | null;
+  if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.isContentEditable)) return;
+
+  audioEngine.unlock();
+
+  if (e.key === 'Escape') {
+    if (modal !== 'none') {
+      modal = 'none';
+      renderModal();
+    } else if (state.movingBuildingId) {
+      state.movingBuildingId = null;
+      showToast('Move cancelled.');
+      renderHud();
+    } else if (state.selectedEntityId || state.selectedStaffId) {
+      state.selectedEntityId = null;
+      state.selectedStaffId = null;
+      renderHud();
+    } else if (state.uiFanOpen) {
+      state.uiFanOpen = false;
+      renderHud();
+    } else if (state.pendingTee) {
+      state.pendingTee = null;
+      showToast('Cancelled hole placement.');
+    } else {
+      state.selectedTool = 'select';
+      renderHud();
+    }
+    return;
+  }
+
+  if (modal === 'none') {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !state.playMode.active) {
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndoAction();
+        return;
+      }
+      if (k === 'y' || (k === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        handleRedoAction();
+        return;
+      }
+    }
+
+    keysHeld.add(e.key.toLowerCase());
+    if (e.code === 'Space') {
+      if (state.playMode.active) {
+        e.preventDefault();
+        triggerSwingStep(state);
+        renderHud();
+      } else {
+        e.preventDefault();
+        if (state.settings.simSpeed === 0) {
+          state.settings.simSpeed = state.settings.lastSimSpeed || 1;
+        } else {
+          state.settings.lastSimSpeed = state.settings.simSpeed as 1 | 2 | 3;
+          state.settings.simSpeed = 0;
+        }
+        renderHud();
+      }
+    } else if (e.key === 'g' || e.key === 'G') {
+      state.settings.showGrid = !state.settings.showGrid;
+      renderHud();
+    } else if (e.key === 'm' || e.key === 'M') {
+      state.settings.mapRotation = (((state.settings.mapRotation || 0) + 1) % 4) as 0 | 1 | 2 | 3;
+      centerCameraOnGrid(state.mapWidth / 2, state.mapHeight / 2);
+      renderHud();
+      showToast(`Map rotated ${state.settings.mapRotation * 90}°.`);
+    } else if ((e.key === 'r' || e.key === 'R') && !state.playMode.active) {
+      triggerRotateAction();
+    } else if ((e.key === 't' || e.key === 'T') && !state.playMode.active) {
+      state.buildingStyle = (state.buildingStyle + 1) % 3;
+      showToast(`Building style ${state.buildingStyle + 1} selected.`);
+      renderHud();
+    }
+  }
+});
+
+window.addEventListener('blur', () => keysHeld.clear());
+
+function triggerRotateAction(): void {
+  if (state.selectedTool.startsWith('prop_')) {
+    state.buildingRotation = ((state.buildingRotation + 1) % 4) as 0 | 1 | 2 | 3;
+    audioEngine.playSfx('ui_click', state.settings);
+    showToast(`Placement facing: ${state.buildingRotation * 90}°`);
+    renderHud();
+    return;
+  }
+  if (state.selectedTool.startsWith('bldg_')) {
+    state.buildingRotation = ((state.buildingRotation + 1) % 4) as 0 | 1 | 2 | 3;
+    audioEngine.playSfx('ui_click', state.settings);
+    showToast(`Building facing: ${state.buildingRotation * 90}°`);
+    renderHud();
+    return;
+  }
+  if (state.selectedEntityId) {
+    const b = state.buildings.find((x) => x.id === state.selectedEntityId);
+    if (b) {
+      const snap = captureSnapshot(state);
+      b.rotation = (((b.rotation ?? 0) + 1) % 4) as 0 | 1 | 2 | 3;
+      pushUndoSnapshot(snap);
+      window.__cozyGolfDirty = true;
+      audioEngine.playSfx('ui_click', state.settings);
+      showToast(`Rotated ${BUILDING_INFO[b.type].label} (${b.rotation * 90}°).`);
+      renderHud();
+      return;
+    }
+  }
+  state.selectedTool = 'rotate';
+  audioEngine.playSfx('ui_click', state.settings);
+  showToast('Rotate Tool active — tap or click any building to rotate it 90°!');
+  renderHud();
+}
+
+window.addEventListener('keyup', (e) => {
+  keysHeld.delete(e.key.toLowerCase());
+});
+
+canvas.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  if (rightDragMoved) {
+    rightDragMoved = false;
+    return;
+  }
+  if (modal !== 'none' || state.playMode.active) return;
+  const pick = screenToGrid(e.clientX, e.clientY, cam, window.innerWidth, window.innerHeight, state);
+  if (state.selectedTool.startsWith('terrain_')) {
+    const res = removeTerrainBrush(state, pick.tileX, pick.tileY);
+    if (res.changed) updateHudTick();
+    showToast(res.message);
+  } else if (state.selectedTool.startsWith('sculpt_')) {
+    const res = lowerTerrainBrush(state, pick.tileX, pick.tileY);
+    if (res.changed) updateHudTick();
+    showToast(res.message);
+  }
+});
+
+function clearTouchPaintTimer(): void {
+  if (touchPaintTimer !== null) {
+    window.clearTimeout(touchPaintTimer);
+    touchPaintTimer = null;
+  }
+}
+
+function isDraggableTool(tool: ToolId): boolean {
+  return tool.startsWith('terrain_') || tool.startsWith('sculpt_') || tool === 'bulldoze';
+}
+
+function isNearAimMarker(sx: number, sy: number, hitRadius: number): boolean {
+  if (!state.playMode.active || state.playMode.phase !== 'aiming') return false;
+  syncIsoView(state);
+  const aimE = getInterpolatedElevation(state, state.playMode.aimX, state.playMode.aimY);
+  const pos = gridToScreen(state.playMode.aimX, state.playMode.aimY, aimE, cam, window.innerWidth, window.innerHeight);
+  return Math.hypot(sx - pos.sx, sy - pos.sy) <= hitRadius;
+}
+
+function pickEntityAtScreen(
+  s: GameState,
+  sx: number,
+  sy: number
+): { kind: 'building' | 'staff'; id: string; name: string; area: number } | null {
+  if (s.playMode.active || s.selectedTool !== 'select' || s.movingBuildingId) return null;
+  syncIsoView(s);
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const z = cam.zoom;
+  let best: { kind: 'building' | 'staff'; id: string; name: string; area: number } | null = null;
+
+  const pick = screenToGrid(sx, sy, cam, vw, vh, s);
+  const pickTile = getTile(s, pick.tileX, pick.tileY);
+
+  for (const b of s.buildings) {
+    const cx = b.x + b.size / 2;
+    const cy = b.y + b.size / 2;
+    const elev = getInterpolatedElevation(s, cx, cy);
+    const p = gridToScreen(cx, cy, elev, cam, vw, vh);
+    const halfW = (b.size === 2 ? 78 : 54) * z;
+    const topH = (b.size === 2 ? 96 : 68) * z;
+    const botH = (b.size === 2 ? 32 : 22) * z;
+    const x0 = p.sx - halfW;
+    const x1 = p.sx + halfW;
+    const y0 = p.sy - topH;
+    const y1 = p.sy + botH;
+    const inFootprint = pickTile?.buildingId === b.id;
+    if (inFootprint || (sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1)) {
+      const area = (x1 - x0) * (y1 - y0);
+      if (!best || area < best.area) {
+        best = { kind: 'building', id: b.id, name: BUILDING_INFO[b.type].label, area };
+      }
+    }
+  }
+
+  for (const st of s.staff) {
+    const elev = getInterpolatedElevation(s, st.x, st.y);
+    const p = gridToScreen(st.x, st.y, elev, cam, vw, vh);
+    const x0 = p.sx - 20 * z;
+    const x1 = p.sx + 20 * z;
+    const y0 = p.sy - 52 * z;
+    const y1 = p.sy + 8 * z;
+    if (sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1) {
+      const area = (x1 - x0) * (y1 - y0);
+      if (!best || area < best.area) {
+        best = { kind: 'staff', id: st.id, name: st.name, area };
+      }
+    }
+  }
+
+  return best;
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  audioEngine.unlock();
+  if (modal !== 'none') return;
+
+  try {
+    canvas.setPointerCapture(e.pointerId);
+  } catch {
+    // Ignore unsupported pointer capture
+  }
+
+  activePointers.set(e.pointerId, {
+    x: e.clientX,
+    y: e.clientY,
+    startX: e.clientX,
+    startY: e.clientY,
+    maxMove: 0,
+    pointerType: e.pointerType,
+  });
+
+  if (activePointers.size >= 2) {
+    clearTouchPaintTimer();
+    isPainting = false;
+    isPanning = false;
+    isAimDragging = false;
+    hadPinchGesture = true;
+    const pts = Array.from(activePointers.values());
+    pinchStartDist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+    pinchLastMidX = (pts[0].x + pts[1].x) * 0.5;
+    pinchLastMidY = (pts[0].y + pts[1].y) * 0.5;
+    return;
+  }
+
+  hadPinchGesture = false;
+
+  if (e.pointerType !== 'touch' && (e.button === 2 || e.button === 1 || (e.button === 0 && e.shiftKey))) {
+    if (e.button === 2) {
+      rightDragMoved = false;
+      rightDownX = e.clientX;
+      rightDownY = e.clientY;
+    }
+    isPanning = true;
+    panStartX = e.clientX;
+    panStartY = e.clientY;
+    panCamStartX = cam.x;
+    panCamStartY = cam.y;
+    canvas.style.cursor = 'grabbing';
+    return;
+  }
+
+  if (e.pointerType !== 'touch' && e.button !== 0) return;
+
+  const pick = screenToGrid(e.clientX, e.clientY, cam, window.innerWidth, window.innerHeight, state);
+
+  if (state.playMode.active) {
+    if (state.playMode.phase === 'swing_power' || state.playMode.phase === 'swing_accuracy') {
+      triggerSwingStep(state);
+      renderHud();
+      return;
+    }
+    if (state.playMode.phase === 'aiming') {
+      if (e.pointerType === 'touch') {
+        if (isNearAimMarker(e.clientX, e.clientY, 52)) {
+          isAimDragging = true;
+          setPlayAim(state, pick.gx, pick.gy);
+        } else {
+          panStartX = e.clientX;
+          panStartY = e.clientY;
+          panCamStartX = cam.x;
+          panCamStartY = cam.y;
+        }
+      } else {
+        setPlayAim(state, pick.gx, pick.gy);
+        isAimDragging = true;
+        renderHud();
+      }
+    }
+    return;
+  }
+
+  if (e.pointerType === 'touch') {
+    panStartX = e.clientX;
+    panStartY = e.clientY;
+    panCamStartX = cam.x;
+    panCamStartY = cam.y;
+    if (state.selectedTool === 'select') {
+      isPanning = true;
+      return;
+    }
+    if (isDraggableTool(state.selectedTool)) {
+      const tx = pick.tileX;
+      const ty = pick.tileY;
+      clearTouchPaintTimer();
+      touchPaintTimer = window.setTimeout(() => {
+        touchPaintTimer = null;
+        if (activePointers.size === 1 && !hadPinchGesture && !state.playMode.active) {
+          isPainting = true;
+          lastPaintedKey = `${tx},${ty}`;
+          const res = applyBuilderTool(state, tx, ty);
+          if (res.message) showToast(res.message);
+          if (res.changed) {
+            updateHudTick();
+            renderHud();
+          }
+        }
+      }, 55);
+      return;
+    }
+    hoverTile =
+      pick.tileX >= 0 && pick.tileY >= 0 && pick.tileX < state.mapWidth && pick.tileY < state.mapHeight
+        ? { x: pick.tileX, y: pick.tileY }
+        : null;
+    return;
+  }
+
+  if (state.selectedTool === 'select') {
+    isPanning = true;
+    desktopSelectClickPending = true;
+    panStartX = e.clientX;
+    panStartY = e.clientY;
+    panCamStartX = cam.x;
+    panCamStartY = cam.y;
+    return;
+  }
+
+  isPainting = true;
+  lastPaintedKey = `${pick.tileX},${pick.tileY}`;
+  const res = applyBuilderTool(state, pick.tileX, pick.tileY);
+  if (res.message) showToast(res.message);
+  if (res.changed) updateHudTick();
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  const ptr = activePointers.get(e.pointerId);
+  if (ptr) {
+    ptr.x = e.clientX;
+    ptr.y = e.clientY;
+    ptr.maxMove = Math.max(ptr.maxMove, Math.hypot(e.clientX - ptr.startX, e.clientY - ptr.startY));
+  }
+
+  if (activePointers.size >= 2) {
+    const pts = Array.from(activePointers.values());
+    const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+    const midX = (pts[0].x + pts[1].x) * 0.5;
+    const midY = (pts[0].y + pts[1].y) * 0.5;
+
+    cam.x -= (midX - pinchLastMidX) / cam.zoom;
+    cam.y -= (midY - pinchLastMidY) / cam.zoom;
+
+    const prevZoom = cam.zoom;
+    const nextZoom = Math.max(0.42, Math.min(1.85, prevZoom * (dist / pinchStartDist)));
+    if (Math.abs(nextZoom - prevZoom) > 0.0005) {
+      const worldX = (midX - window.innerWidth / 2) / prevZoom + cam.x;
+      const worldY = (midY - window.innerHeight / 2) / prevZoom + cam.y;
+      cam.zoom = nextZoom;
+      cam.x = worldX - (midX - window.innerWidth / 2) / nextZoom;
+      cam.y = worldY - (midY - window.innerHeight / 2) / nextZoom;
+    }
+
+    pinchStartDist = dist;
+    pinchLastMidX = midX;
+    pinchLastMidY = midY;
+    return;
+  }
+
+  if (isAimDragging && state.playMode.active && state.playMode.phase === 'aiming') {
+    const pick = screenToGrid(e.clientX, e.clientY, cam, window.innerWidth, window.innerHeight, state);
+    setPlayAim(state, pick.gx, pick.gy);
+    return;
+  }
+
+  if (ptr && ptr.pointerType === 'touch' && !isPainting && !isPanning && ptr.maxMove > 11) {
+    if (state.playMode.active || !isDraggableTool(state.selectedTool)) {
+      clearTouchPaintTimer();
+      isPanning = true;
+    }
+  }
+
+  if (isPanning) {
+    if (!rightDragMoved && (e.buttons & 2) && Math.hypot(e.clientX - rightDownX, e.clientY - rightDownY) > 6) {
+      rightDragMoved = true;
+    }
+    cam.x = panCamStartX - (e.clientX - panStartX) / cam.zoom;
+    cam.y = panCamStartY - (e.clientY - panStartY) / cam.zoom;
+    return;
+  }
+
+  const pick = screenToGrid(e.clientX, e.clientY, cam, window.innerWidth, window.innerHeight, state);
+  hoverTile =
+    pick.tileX >= 0 && pick.tileY >= 0 && pick.tileX < state.mapWidth && pick.tileY < state.mapHeight
+      ? { x: pick.tileX, y: pick.tileY }
+      : null;
+
+  if (isPainting && hoverTile && !state.playMode.active) {
+    const key = `${hoverTile.x},${hoverTile.y}`;
+    if (key !== lastPaintedKey && isDraggableTool(state.selectedTool)) {
+      lastPaintedKey = key;
+      if (applyBuilderTool(state, hoverTile.x, hoverTile.y).changed) {
+        updateHudTick();
+      }
+    }
+  }
+});
+
+function handlePointerFinish(e: PointerEvent): void {
+  const ptr = activePointers.get(e.pointerId);
+  activePointers.delete(e.pointerId);
+  clearTouchPaintTimer();
+
+  if (desktopSelectClickPending && ptr && ptr.pointerType !== 'touch') {
+    desktopSelectClickPending = false;
+    if (ptr.maxMove <= 6 && !state.playMode.active && modal === 'none') {
+      const pick = screenToGrid(e.clientX, e.clientY, cam, window.innerWidth, window.innerHeight, state);
+      const hit = pickEntityAtScreen(state, e.clientX, e.clientY);
+      if (hit) {
+        if (hit.kind === 'building') {
+          state.selectedEntityId = hit.id;
+          state.selectedStaffId = null;
+        } else {
+          state.selectedStaffId = hit.id;
+          state.selectedEntityId = null;
+        }
+        showToast(`${hit.name} selected.`);
+        updateHudTick();
+        renderHud();
+      } else {
+        const res = applyBuilderTool(state, pick.tileX, pick.tileY);
+        if (res.message) showToast(res.message);
+        if (res.changed) {
+          updateHudTick();
+          renderHud();
+        }
+      }
+    }
+  }
+
+  if (ptr && ptr.pointerType === 'touch' && !hadPinchGesture && !isPanning && activePointers.size === 0 && ptr.maxMove <= 11) {
+    const pick = screenToGrid(e.clientX, e.clientY, cam, window.innerWidth, window.innerHeight, state);
+    if (state.playMode.active && state.playMode.phase === 'aiming') {
+      setPlayAim(state, pick.gx, pick.gy);
+      renderHud();
+    } else if (!state.playMode.active && !isPainting) {
+      const hit = pickEntityAtScreen(state, e.clientX, e.clientY);
+      if (hit) {
+        if (hit.kind === 'building') {
+          state.selectedEntityId = hit.id;
+          state.selectedStaffId = null;
+        } else {
+          state.selectedStaffId = hit.id;
+          state.selectedEntityId = null;
+        }
+        showToast(`${hit.name} selected.`);
+        updateHudTick();
+        renderHud();
+      } else {
+        const res = applyBuilderTool(state, pick.tileX, pick.tileY);
+        if (res.message) showToast(res.message);
+        if (res.changed) {
+          updateHudTick();
+          renderHud();
+        }
+      }
+    }
+  }
+
+  if (activePointers.size < 2) {
+    isPanning = false;
+    isMinimapDragging = false;
+    isAimDragging = false;
+    isPainting = false;
+    canvas.style.cursor = state.selectedTool === 'select' ? 'grab' : 'crosshair';
+  }
+  if (activePointers.size === 0) {
+    hadPinchGesture = false;
+  }
+}
+
+window.addEventListener('pointerup', handlePointerFinish);
+window.addEventListener('pointercancel', handlePointerFinish);
+
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.12 : 0.89;
+    cam.zoom = Math.max(0.42, Math.min(1.85, cam.zoom * factor));
+  },
+  { passive: false }
+);
+
+let lastRenderedPlayPhase = '';
+let lastRenderedPlayIdx = -1;
+
+function styleLabel(style?: number): string {
+  return ['Classic', 'Modern', 'Luxury'][((Number(style) || 0) % 3 + 3) % 3];
+}
+
+function staffIconKey(role: StaffRole): string {
+  return role === 'drinkcart' ? 'drink' : role === 'marshal' ? 'marshal' : 'groundskeeper';
+}
+
+function renderSelectionCard(): string {
+  if (state.playMode.active) return '';
+  const b = state.selectedEntityId ? state.buildings.find((x) => x.id === state.selectedEntityId) : null;
+  const s = state.selectedStaffId ? state.staff.find((x) => x.id === state.selectedStaffId) : null;
+  if (!b && !s) return '';
+
+  if (b) {
+    const info = BUILDING_INFO[b.type];
+    const lv = b.level || 1;
+    const stName = styleLabel(b.style);
+    const refund = Math.round(info.cost * 0.5);
+    const upgCost = lv < 6 ? getBuildingUpgradeCost(b.type, lv) : 0;
+    const scaledFee = Math.round(info.visitFee * (1 + (lv - 1) * 0.3));
+    const scaledUpkeep = Math.round(info.upkeep * (1 + (lv - 1) * 0.18));
+    const scaledCap = Math.round(info.capacityBonus * (1 + (lv - 1) * 0.3));
+    const scaledPrestige = Math.round(info.prestigeBonus * (1 + (lv - 1) * 0.25));
+    return `<div class="selection-card" data-selection="building" role="dialog" aria-label="${escapeHtml(info.label)} details">
+      <div class="selection-head">
+        ${SVG_ICONS.catBuildings}
+        <div class="selection-title"><strong>${escapeHtml(info.label)}</strong><span>Level ${lv} • ${stName} style • ${b.rotation * 90}°</span></div>
+        <button class="btn sq-btn-xs" data-action="close-selection" title="Close selection">${SVG_ICONS.close}</button>
+      </div>
+      <div class="selection-desc">${escapeHtml(info.description)}</div>
+      <div class="selection-stats">
+        <div><span>Income / visit</span><strong>+$${scaledFee.toLocaleString()}</strong></div>
+        <div><span>Upkeep</span><strong class="stat-cost">-$${scaledUpkeep.toLocaleString()}/day</strong></div>
+        <div><span>Capacity</span><strong>+${scaledCap}</strong></div>
+        <div><span>Beauty</span><strong>+${info.beauty}</strong></div>
+        <div><span>Prestige</span><strong>+${scaledPrestige}</strong></div>
+        <div><span>Footprint</span><strong>${b.size}×${b.size}</strong></div>
+      </div>
+      <div class="selection-history">
+        <button class="btn" data-action="undo">${SVG_ICONS.undo} Undo</button>
+        <button class="btn" data-action="redo">${SVG_ICONS.redo} Redo</button>
+      </div>
+      <div class="selection-actions">
+        ${lv < 6 ? `<button class="btn btn-primary" data-action="upgrade-building" data-val="${escapeHtml(b.id)}">${SVG_ICONS.facility} Upgrade · $${upgCost.toLocaleString()}</button>` : '<span class="selection-max">MAX LEVEL</span>'}
+        <button class="btn" data-action="rotate-building" data-val="${escapeHtml(b.id)}">${SVG_ICONS.rotatePlacement} Rotate</button>
+        <button class="btn" data-action="move-building" data-val="${escapeHtml(b.id)}">${SVG_ICONS.pan} ${state.movingBuildingId === b.id ? 'Cancel Move' : 'Move'}</button>
+        <button class="btn btn-danger" data-action="demolish-building" data-val="${escapeHtml(b.id)}">${SVG_ICONS.trash} Sell +$${refund.toLocaleString()}</button>
+        <button class="btn" data-action="close-selection">${SVG_ICONS.close} Done</button>
+      </div>
+    </div>`;
+  }
+
+  if (s) {
+    const rev = s.role === 'drinkcart' ? Math.round(14 * (1 + ((s.level || 1) - 1) * 0.25)) : 0;
+    const desc =
+      s.role === 'groundskeeper'
+        ? 'Maintains turf wear in a 5-tile radius.'
+        : s.role === 'drinkcart'
+        ? 'Serves hungry/tired golfers; +10 mood.'
+        : 'Calms nearby golfers; improves pace & mood.';
+    return `<div class="selection-card" data-selection="staff" role="dialog" aria-label="${escapeHtml(s.name)} details">
+    <div class="selection-head">
+      ${SVG_ICONS[staffIconKey(s.role)]}
+      <div class="selection-title"><strong>${escapeHtml(s.name)}</strong><span>${getStaffRoleLabel(s.role)} • Level ${s.level || 1}</span></div>
+      <button class="btn sq-btn-xs" data-action="close-selection" title="Close selection">${SVG_ICONS.close}</button>
+    </div>
+    <div class="selection-desc">${desc}</div>
+    <div class="selection-stats">
+      <div><span>Income</span><strong>${rev ? `+$${rev} / service` : 'None'}</strong></div>
+      <div><span>Wage</span><strong class="stat-cost">-$${s.wage.toLocaleString()}/day</strong></div>
+      <div><span>Level</span><strong>${s.level || 1} / 5</strong></div>
+      <div><span>Role</span><strong>${getStaffRoleLabel(s.role)}</strong></div>
+    </div>
+    <div class="selection-history">
+      <button class="btn" data-action="undo">${SVG_ICONS.undo} Undo</button>
+      <button class="btn" data-action="redo">${SVG_ICONS.redo} Redo</button>
+    </div>
+    <div class="selection-actions">
+      ${(s.level || 1) < 5 ? `<button class="btn btn-primary" data-action="upgrade-staff" data-val="${escapeHtml(s.id)}">${SVG_ICONS.staff} Upgrade · $${getStaffUpgradeCost(s.role, s.level || 1).toLocaleString()}</button>` : '<span class="selection-max">MAX LEVEL</span>'}
+      <button class="btn btn-danger" data-action="fire" data-val="${escapeHtml(s.id)}">${SVG_ICONS.fire} Fire</button>
+      <button class="btn" data-action="close-selection">${SVG_ICONS.close} Done</button>
+    </div>
+  </div>`;
+  }
+
+  return '';
+}
+
+function renderMoveBanner(): string {
+  if (!state.movingBuildingId) return '';
+  const b = state.buildings.find((x) => x.id === state.movingBuildingId);
+  if (!b) return '';
+  return `<div class="move-banner">${SVG_ICONS.pan}<strong>Move ${escapeHtml(BUILDING_INFO[b.type].label)}</strong><span>Tap a new location</span><button class="btn" data-action="cancel-move">Cancel</button></div>`;
+}
+
+function renderFanMenu(): string {
+  if (state.selectedEntityId || state.selectedStaffId) return '';
+  if (state.playMode.active) {
+    return `<div class="fan-menu${state.uiFanOpen ? ' open' : ''}">
+      <button class="fan-fab" data-action="toggle-fan" title="Quick actions" aria-label="Quick actions">${SVG_ICONS.menu}</button>
+      <div class="fan-items">
+        <button class="fan-item" data-action="toggle-mute" title="${state.settings.muted ? 'Unmute Audio' : 'Mute Audio'}">${state.settings.muted ? SVG_ICONS.speakerOff : SVG_ICONS.speaker}<span>${state.settings.muted ? 'Unmute' : 'Mute'}</span></button>
+        <button class="fan-item" data-action="open-modal" data-val="settings" title="Settings">${SVG_ICONS.settings}<span>Settings</span></button>
+        <button class="fan-item" data-action="title-screen" title="Title Screen">${SVG_ICONS.home}<span>Title</span></button>
+      </div>
+    </div>`;
+  }
+  return `<div class="fan-menu${state.uiFanOpen ? ' open' : ''}">
+    <button class="fan-fab" data-action="toggle-fan" title="Quick actions" aria-label="Quick actions">${SVG_ICONS.menu}</button>
+    <div class="fan-items">
+      <button class="fan-item" data-action="undo" title="Undo">${SVG_ICONS.undo}<span>Undo</span></button>
+      <button class="fan-item" data-action="redo" title="Redo">${SVG_ICONS.redo}<span>Redo</span></button>
+      <button class="fan-item" data-action="save-local" title="Save">${SVG_ICONS.save}<span>Save</span></button>
+      <button class="fan-item" data-action="load-local" title="Load">${SVG_ICONS.folder}<span>Load</span></button>
+      <button class="fan-item" data-action="open-modal" data-val="settings" title="Settings">${SVG_ICONS.settings}<span>Settings</span></button>
+    </div>
+  </div>`;
+}
+
+function renderHud(): void {
+  const mode = resolveVisualMode(state);
+  appEl.setAttribute('data-mode', mode);
+  lastRenderedPlayPhase = state.playMode.active ? state.playMode.phase : '';
+  lastRenderedPlayIdx = state.playMode.active ? state.playMode.currentIdx : -1;
+
+  const topBar = `
+    <div class="top-bar">
+      <div class="brand-group" title="${escapeHtml(state.courseName)}">
+        ${SVG_ICONS.crest}
+        <span class="biome-pill" id="stat-biome">${BIOMES[state.theme].name}</span>
+      </div>
+
+      <div class="stats-strip">
+        <div class="stat-chip" title="Resort Funds">
+          ${SVG_ICONS.coins}
+          <span class="val cash" id="stat-cash">$0</span>
+        </div>
+        <div class="stat-chip" title="Course Star Rating">
+          ${SVG_ICONS.star}
+          <span class="val gold" id="stat-rating">2.5★</span>
+        </div>
+        <div class="stat-chip" title="Holes & Total Par">
+          ${SVG_ICONS.course}
+          <span class="val" id="stat-course">3H P11</span>
+        </div>
+        <div class="stat-chip" title="Active Golfers / Capacity">
+          ${SVG_ICONS.golfers}
+          <span class="val" id="stat-golfers">0/20</span>
+        </div>
+        <div class="stat-chip" title="Day & Time of Day">
+          ${SVG_ICONS.clock}
+          <span class="val"><span id="stat-day">D1</span> <span id="stat-clock">7:40 AM</span></span>
+        </div>
+        <div class="stat-chip" title="Wind Speed & Direction">
+          <div id="stat-wind-dial">${windCompassSvg(state.windAngle + ((state.settings.mapRotation || 0) * Math.PI) / 2)}</div>
+          <span class="val" id="stat-wind">5 SE</span>
+        </div>
+      </div>
+
+      <div class="controls-strip">
+        ${
+          state.playMode.active
+            ? `<button class="btn sq-btn ${state.playerProfile.skillPoints > 0 ? 'btn-skill-ready' : ''}" data-action="open-modal" data-val="skills" title="Pro Golfer Skills (Lvl ${state.playerProfile.level})">${SVG_ICONS.golfer}<span class="sq-badge ${state.playerProfile.skillPoints > 0 ? 'badge-green' : ''}">${state.playerProfile.skillPoints > 0 ? `+${state.playerProfile.skillPoints}` : `L${state.playerProfile.level}`}</span></button><button class="btn sq-btn btn-danger" data-action="exit-play" title="Exit Play Mode">${SVG_ICONS.close}</button>`
+            : `
+          <button class="btn sq-btn speed-btn" data-action="cycle-speed" title="Simulation Speed (Space to Pause)">${state.settings.simSpeed === 0 ? '0×' : `${state.settings.simSpeed}×`}</button><button class="btn sq-btn pause-btn ${state.settings.simSpeed === 0 ? 'btn-gold' : ''}" data-action="toggle-pause" title="${state.settings.simSpeed === 0 ? 'Resume Simulation' : 'Pause Simulation'}">${state.settings.simSpeed === 0 ? SVG_ICONS.play : SVG_ICONS.pause}</button>
+          <button class="btn sq-btn btn-primary" data-action="play-course" title="Play Your Course">${SVG_ICONS.play}</button>
+          <button class="btn sq-btn ${state.playerProfile.skillPoints > 0 ? 'btn-skill-ready' : ''}" data-action="open-modal" data-val="skills" title="Pro Golfer Skills (${escapeHtml(state.playerProfile.name)} • Lvl ${state.playerProfile.level}${state.playerProfile.skillPoints > 0 ? ` • ${state.playerProfile.skillPoints} Skill Pts!` : ''})">
+            ${SVG_ICONS.golfer}<span class="sq-badge ${state.playerProfile.skillPoints > 0 ? 'badge-green' : ''}">${state.playerProfile.skillPoints > 0 ? `+${state.playerProfile.skillPoints}` : `L${state.playerProfile.level}`}</span>
+          </button>
+          <button class="btn sq-btn btn-gold" data-action="open-modal" data-val="tournaments" title="Championship Tournaments">${SVG_ICONS.trophy}</button>
+          <button class="btn sq-btn" data-action="open-modal" data-val="resort" title="Resort Finances, Land & Staff">${SVG_ICONS.resort}</button>
+        `
+        }
+        <button class="btn sq-btn" data-action="save-local" title="Save Resort">${SVG_ICONS.save}</button>
+        <button class="btn sq-btn" data-action="load-local" title="Load Saved Resort">${SVG_ICONS.folder}</button>
+        <button class="btn sq-btn ${state.settings.muted ? 'btn-danger' : ''}" data-action="toggle-mute" title="${state.settings.muted ? 'Unmute Audio' : 'Mute Audio'}">${state.settings.muted ? SVG_ICONS.speakerOff : SVG_ICONS.speaker}</button>
+        <button class="btn sq-btn" data-action="rotate-map" title="Rotate Map 90° (M)">${SVG_ICONS.rotateMap}</button>
+        <button class="btn sq-btn" data-action="title-screen" title="Title Screen — New or Blank Resort">${SVG_ICONS.home}</button>
+        <button class="btn sq-btn" data-action="open-modal" data-val="settings" title="Settings & Save/Load">${SVG_ICONS.settings}</button>
+      </div>
+    </div>
+    ${renderMoveBanner()}${renderFanMenu()}${renderSelectionCard()}
+  `;
+
+  let holeBug = '';
+  if (state.playMode.active) {
+    const hole = state.holes[state.playMode.holeIndices[state.playMode.currentIdx]];
+    if (hole) {
+      holeBug = `
+        <div class="play-hole-bug">
+          <div class="bug-hole-num">${hole.number}</div>
+          <div>
+            <div style="font-size:13px;font-weight:800;color:var(--accent-gold)">${escapeHtml(hole.name)}</div>
+            <div style="font-size:11px;color:var(--text-muted)">PAR ${hole.ratings.par} • ${hole.ratings.yards} YDS • ${hole.ratings.overall.toFixed(1)}★</div>
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  const mOpen = mobileDrawerOpen ? ' mobile-open' : '';
+  let rightDrawer = '';
+  if (state.playMode.active && state.tournament.active) {
+    rightDrawer = `
+      <div class="right-drawer${mOpen}">
+        <div class="drawer-card">
+          <div class="drawer-header">
+            <span>${SVG_ICONS.trophy} ${escapeHtml(state.tournament.def?.name ?? 'Leaderboard')}</span>
+            <span>$${state.tournament.def?.purse.toLocaleString()}</span>
+          </div>
+          <div class="hole-list" id="leaderboard-body"></div>
+        </div>
+        <div class="drawer-card">
+          <div class="drawer-header"><span>📋 Scorecard</span><span id="scorecard-total">In Progress</span></div>
+          <div class="hole-list" id="scorecard-body"></div>
+        </div>
+      </div>
+    `;
+  } else if (state.playMode.active) {
+    rightDrawer = `
+      <div class="right-drawer${mOpen}">
+        <div class="drawer-card">
+          <div class="drawer-header"><span>📋 Scorecard</span><span id="scorecard-total">In Progress</span></div>
+          <div class="hole-list" id="scorecard-body"></div>
+        </div>
+      </div>
+    `;
+  } else if (drawerCollapsed) {
+    rightDrawer = `
+      <div class="right-drawer collapsed${mOpen}">
+        <button class="quick-pad-btn" data-action="toggle-drawer" title="Expand Course Map & Holes">${SVG_ICONS.map}</button>
+      </div>
+    `;
+  } else {
+    rightDrawer = `
+      <div class="right-drawer${mOpen}">
+        <div class="drawer-card">
+          <div class="drawer-header">
+            <span>${SVG_ICONS.map} Map</span>
+            <button class="btn sq-btn-xs" data-action="toggle-drawer" title="Collapse Panel">${SVG_ICONS.close}</button>
+          </div>
+          <div class="minimap-wrap"><canvas id="minimap-canvas" width="136" height="136"></canvas></div>
+        </div>
+        <div class="drawer-card">
+          <div class="drawer-header">
+            <span id="holes-header">Holes (${state.holes.length}/18)</span>
+            <span id="holes-par-total">P0</span>
+          </div>
+          <div class="hole-list" id="hole-list-body"></div>
+        </div>
+
+        <div class="drawer-card">
+          <div class="drawer-header">
+            <span>📰 Ticker</span>
+            <span id="ticker-rep">R28</span>
+          </div>
+          <div class="news-list" id="news-list-body"></div>
+        </div>
+      </div>
+    `;
+  }
+
+  let bottomDock = '';
+  if (state.playMode.active) {
+    bottomDock = renderPlayDock();
+  } else {
+    const tools = TOOL_CATALOG.filter((t) => t.cat === state.selectedCategory);
+    const isStaffTab = state.selectedCategory === 'staff';
+    const desc = getToolDescription(hoverToolId ?? state.selectedTool);
+
+    bottomDock = `
+      <div class="bottom-dock">
+        <div class="dock-top">
+          <div class="cat-tabs">
+            ${(
+              [
+                ['terrain', SVG_ICONS.catTerrain, 'Terrain'],
+                ['holes', SVG_ICONS.catHoles, 'Holes'],
+                ['sculpt', SVG_ICONS.catSculpt, 'Sculpt'],
+                ['scenery', SVG_ICONS.catScenery, 'Scenery'],
+                ['buildings', SVG_ICONS.catBuildings, 'Buildings'],
+                ['staff', SVG_ICONS.catStaff, 'Staff'],
+              ] as const
+            )
+              .map(
+                ([cat, icon, label]) => `
+              <button class="cat-tab sq-tab ${state.selectedCategory === cat ? 'active' : ''}" data-action="cat" data-val="${cat}" title="${label}">
+                ${icon}
+              </button>`
+              )
+              .join('')}
+          </div>
+
+          <div class="dock-sep"></div>
+
+          <div class="controls-strip">
+            <button class="btn sq-btn ${state.selectedTool === 'select' ? 'btn-gold' : ''}" data-action="tool" data-val="select" title="Select / Pan & Inspect">${SVG_ICONS.pan}<span class="btn-label-mobile">Select</span></button>
+            <button class="btn sq-btn ${state.selectedTool === 'rotate' ? 'btn-gold' : ''}" data-action="rotate-btn" title="Rotate Placement (R) — Current: ${state.buildingRotation * 90}°">
+              ${SVG_ICONS.rotatePlacement}<span class="sq-badge">${state.buildingRotation * 90}°</span>
+            </button>
+            <button class="btn sq-btn ${state.selectedTool === 'bulldoze' ? 'btn-danger' : ''}" data-action="tool" data-val="bulldoze" title="Clear / Bulldoze">${SVG_ICONS.trash}</button>
+            <button class="btn sq-btn" data-action="cycle-style" title="Building Style ${state.buildingStyle + 1} (T)">${SVG_ICONS.palette}<span class="sq-badge">${state.buildingStyle + 1}</span></button>
+            <div class="seg-group" title="Terrain Brush — square footprint">
+              <button class="seg-btn sq-seg ${state.brushSize === 1 ? 'active' : ''}" data-action="brush" data-val="1" title="Single grid square (1×1)">1×1</button>
+              <button class="seg-btn sq-seg ${state.brushSize === 2 ? 'active' : ''}" data-action="brush" data-val="2" title="3×3 square">3×3</button>
+              <button class="seg-btn sq-seg ${state.brushSize === 3 ? 'active' : ''}" data-action="brush" data-val="3" title="5×5 square">5×5</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="tool-tooltip-bar">
+          <span id="tool-tooltip-text">${escapeHtml(desc)}</span>
+        </div>
+
+        <div class="tool-strip">
+          ${
+            isStaffTab
+              ? `
+            <button class="tool-btn sq-tile" data-action="hire" data-val="groundskeeper" title="Hire Groundskeeper ($400 • $75/d)">
+              <span class="tool-emoji">${SVG_ICONS.groundskeeper}</span><span class="t-cost">$400</span>
+            </button>
+            <button class="tool-btn sq-tile" data-action="hire" data-val="drinkcart" title="Hire Drink Cart ($600 • $95/d)">
+              <span class="tool-emoji">${SVG_ICONS.drink}</span><span class="t-cost">$600</span>
+            </button>
+            <button class="tool-btn sq-tile" data-action="hire" data-val="marshal" title="Hire Course Marshal ($500 • $85/d)">
+              <span class="tool-emoji">${SVG_ICONS.marshal}</span><span class="t-cost">$500</span>
+            </button>
+            <div style="display:flex;align-items:center;padding:0 8px;font-size:11px;color:var(--text-muted)">
+              Staff: <strong id="staff-count-inline" style="color:#fff;margin-left:4px">${state.staff.length}</strong>
+            </div>
+          `
+              : tools
+                  .map((t) => {
+                    const locked = isToolLocked(state, t.id);
+                    return `
+            <button class="tool-btn sq-tile ${state.selectedTool === t.id ? 'active' : ''} ${locked ? 'locked' : ''}" data-action="tool" data-val="${t.id}" data-tool-hover="${t.id}" ${locked ? 'aria-disabled="true"' : ''} title="${locked ? getUnlockMessage(t.id) : `${t.label} (${t.cost})`}">
+              <img class="tool-thumb" src="${proceduralSprites.getToolThumbnailUrl(t.id, state.theme, state.buildingRotation, state.buildingStyle)}" alt="${t.label}" />
+              <span class="t-cost">${locked ? '🔒' : t.cost}</span>
+            </button>`;
+                  })
+                  .join('')
+          }
+        </div>
+      </div>
+    `;
+  }
+
+  const quickPad = `
+    <div class="touch-quick-pad" aria-label="Camera and Touch Controls">
+      <button class="quick-pad-btn" data-action="zoom-in" title="Zoom In">＋</button>
+      <button class="quick-pad-btn" data-action="zoom-out" title="Zoom Out">－</button>
+      <button class="quick-pad-btn" data-action="recenter" title="Center Course">⌖</button>
+      <button class="quick-pad-btn" data-action="fullscreen" title="Toggle Fullscreen">⛶</button>
+      <button class="quick-pad-btn mobile-only-btn ${mobileDrawerOpen ? 'active' : ''}" data-action="toggle-mobile-drawer" title="Course Map & Holes">${SVG_ICONS.map}</button>
+    </div>
+  `;
+
+  hudRoot.innerHTML = topBar + holeBug + quickPad + rightDrawer + bottomDock;
+
+  const minimap = document.getElementById('minimap-canvas') as HTMLCanvasElement | null;
+  if (minimap) {
+    const jumpMinimap = (ev: PointerEvent) => {
+      const r = minimap.getBoundingClientRect();
+      let fx = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+      let fy = Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height));
+      const mRot = (state.settings?.mapRotation || 0) % 4;
+      if (mRot) {
+        const dx = fx - 0.5;
+        const dy = fy - 0.5;
+        const c = Math.cos((-mRot * Math.PI) / 2);
+        const s = Math.sin((-mRot * Math.PI) / 2);
+        fx = 0.5 + dx * c - dy * s;
+        fy = 0.5 + dx * s + dy * c;
+      }
+      centerCameraOnGrid(fx * state.mapWidth, fy * state.mapHeight);
+    };
+    minimap.addEventListener('pointerdown', (ev) => {
+      isMinimapDragging = true;
+      jumpMinimap(ev);
+    });
+    minimap.addEventListener('pointermove', (ev) => {
+      if (isMinimapDragging) jumpMinimap(ev);
+    });
+  }
+
+  updateHudTick();
+}
+
+function renderPlayDock(): string {
+  const pm = state.playMode;
+  const hole = state.holes[pm.holeIndices[pm.currentIdx]];
+  if (!hole) return '';
+
+  const distYds = Math.round(Math.hypot(hole.flagX - pm.ballX, hole.flagY - pm.ballY) * YARDS_PER_TILE);
+  const ballTile = getTile(state, pm.ballX, pm.ballY);
+  const terrain = ballTile?.terrain ?? 'rough';
+  const tinfo = TERRAIN_INFO[terrain];
+  const liePct = Math.round(getPlayerEffectiveLie(state, tinfo.liePenalty) * 100);
+  const club = CLUBS[pm.selectedClubIndex];
+  const pwrMult = getPlayerPowerMult(state);
+  const sweetPct = Math.round(getPlayerSweetSpotHalfWidth(state) * 100);
+  const sweetLeft = 50 - sweetPct / 2;
+
+  if (pm.phase === 'round_complete') {
+    const totalStrokes = pm.scores.reduce((a, s) => a + s.strokes, 0);
+    const totalPar = pm.scores.reduce((a, s) => a + s.par, 0);
+    const toPar = totalStrokes - totalPar;
+    const res = state.tournament.lastResult;
+
+    return `
+      <div class="play-dock">
+        <div class="play-header">
+          <div>
+            <strong style="font-size:17px;color:var(--accent-gold)">
+              ${res ? `${SVG_ICONS.trophy} ${escapeHtml(res.tournamentName)} — Finished #${res.place}!` : `${SVG_ICONS.crest} Round Complete!`}
+            </strong>
+            <div style="font-size:13px;margin-top:3px">
+              Final Score: <strong>${totalStrokes}</strong> (${toPar === 0 ? 'Even Par' : toPar > 0 ? `+${toPar}` : toPar})
+              ${res ? ` • Prize Won: <strong style="color:#82f09e">$${res.prize.toLocaleString()}</strong>` : ''}
+            </div>
+          </div>
+          <button class="btn btn-primary" data-action="exit-play">Return to Course Designer</button>
+        </div>
+      </div>
+    `;
+  }
+
+  if (pm.phase === 'hole_complete') {
+    const hasMore = pm.currentIdx + 1 < pm.holeIndices.length;
+    return `
+      <div class="play-dock">
+        <div class="play-header">
+          <div><strong style="font-size:16px;color:#82f09e">${escapeHtml(pm.lastShotSummary)}</strong></div>
+          <button class="btn btn-gold" data-action="next-hole">
+            ${hasMore ? `Next Hole (#${state.holes[pm.holeIndices[pm.currentIdx + 1]].number}) →` : `Finish Round ${SVG_ICONS.trophy}`}
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  const isSwinging = pm.phase === 'swing_power' || pm.phase === 'swing_accuracy';
+  const swingBtnText =
+    pm.phase === 'aiming'
+      ? `${SVG_ICONS.golfer} SWING (Space)`
+      : pm.phase === 'swing_power'
+      ? '⚡ LOCK POWER!'
+      : pm.phase === 'swing_accuracy'
+      ? '🎯 LOCK ACCURACY!'
+      : 'Ball in Flight...';
+
+  return `
+    <div class="play-dock">
+      <div class="play-header">
+        <div style="font-size:12.5px;color:var(--text-muted)">
+          Stroke <strong style="color:#fff">${pm.strokesOnHole + 1}</strong> •
+          Pin: <strong style="color:#ffe57f">${distYds} yds</strong> •
+          ${escapeHtml(pm.lastShotSummary)}
+        </div>
+        <div class="seg-group" title="Shot Shape">
+          ${(
+            [
+              ['normal', '●', 'Normal Shot'],
+              ['fade_l', 'Fade', 'Fade (left to right)'],
+              ['fade_r', 'Draw', 'Draw (right to left)'],
+              ['loft', '↑', 'High Loft'],
+              ['punch', '↓', 'Low Punch'],
+            ] as const
+          )
+            .map(
+              ([id, txt, tip]) => `
+            <button class="seg-btn sq-seg ${pm.shotShape === id ? 'active' : ''}" data-action="shape" data-val="${id}" title="${tip}">
+              ${txt}
+            </button>`
+            )
+            .join('')}
+        </div>
+      </div>
+
+      <div class="play-caddie-row">
+        <div class="lie-badge">
+          ${liePreviewSvg(terrain)}
+          <div>
+            <div style="font-weight:800;color:#fff">${tinfo.label}</div>
+            <div style="font-size:10px;color:${liePct >= 95 ? '#82f09e' : '#f0cf6b'}">Lie: ${liePct}%</div>
+          </div>
+        </div>
+
+        <div class="club-strip">
+          ${CLUBS.map((c, idx) => {
+            const yds = Math.round(c.maxYards * (c.isPutter ? 1 : pwrMult));
+            return `
+            <button class="club-btn ${pm.selectedClubIndex === idx ? 'active' : ''}" data-action="club" data-val="${idx}" title="${c.name} (${yds}y with Power ${state.playerProfile.skills.power}/20)">
+              <span>${c.shortName}</span>
+              <span class="club-yds">${yds}y</span>
+            </button>`;
+          }).join('')}
+        </div>
+      </div>
+
+      <div class="play-caddie-row">
+        <div class="swing-meter-wrap">
+          <div style="font-size:11.5px;font-weight:800;min-width:96px;color:var(--accent-gold)">
+            ${pm.phase === 'swing_accuracy' ? 'SWEET SPOT:' : pm.phase === 'swing_power' ? 'POWER:' : `${club.name}:`}
+          </div>
+          <div class="swing-bar ${pm.phase === 'swing_accuracy' ? 'accuracy' : ''}">
+            <div class="swing-ticks"></div>
+            ${
+              pm.phase === 'swing_accuracy'
+                ? `<div class="swing-sweetspot" style="left:${sweetLeft.toFixed(1)}%;width:${sweetPct.toFixed(1)}%"></div>`
+                : ''
+            }
+            <div class="swing-needle" style="left:${(pm.swingMeter * 100).toFixed(1)}%"></div>
+          </div>
+        </div>
+        <div class="controls-strip">
+          <button class="btn ${isSwinging ? 'btn-gold' : 'btn-primary'}" data-action="swing" ${pm.phase === 'ball_in_motion' ? 'disabled' : ''}>
+            ${swingBtnText}
+          </button>
+          ${pm.phase === 'aiming' ? '<button class="btn" data-action="quick-hit" title="Instant shot without meter">⚡ Quick Hit</button>' : ''}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function updateHudTick(): void {
+  const totalPar = state.holes.reduce((a, h) => a + h.ratings.par, 0);
+  const cap = getMaxGolferCapacity(state);
+
+  const setText = (id: string, txt: string) => {
+    const el = document.getElementById(id);
+    if (el && el.textContent !== txt) el.textContent = txt;
+  };
+
+  setText('stat-biome', BIOMES[state.theme].name);
+  setText('stat-cash', `$${Math.round(state.economy.cash).toLocaleString()}`);
+  setText('stat-rating', `${state.economy.courseRating.toFixed(1)}★`);
+  setText('stat-course', `${state.holes.length}H P${totalPar}`);
+  setText('stat-golfers', `${state.golfers.length}/${cap}`);
+  setText('stat-day', `D${state.economy.day}`);
+  setText('stat-clock', formatClock(state.economy.timeOfDay));
+  const windRad = state.windAngle + ((state.settings.mapRotation || 0) * Math.PI) / 2;
+  setText('stat-wind', `${state.windSpeed} ${windDirLabel(windRad)}`);
+  const windDialKey = `${windRad.toFixed(3)}`;
+  if (windDialKey !== lastWindDialKey) {
+    const dial = document.getElementById('stat-wind-dial');
+    if (dial) {
+      dial.innerHTML = windCompassSvg(windRad);
+      lastWindDialKey = windDialKey;
+    }
+  }
+  setText('staff-count-inline', String(state.staff.length));
+
+  if (state.playMode.active) {
+    const pm = state.playMode;
+    const total = pm.scores.reduce((a, s) => a + s.strokes, 0);
+    const par = pm.scores.reduce((a, s) => a + s.par, 0);
+    const diff = total - par;
+    setText('scorecard-total', pm.scores.length > 0 ? `${total} (${diff === 0 ? 'E' : diff > 0 ? '+' + diff : diff})` : 'In Progress');
+
+    const scBody = document.getElementById('scorecard-body');
+    if (scBody) {
+      scBody.innerHTML =
+        pm.scores.length === 0
+          ? '<div style="font-size:11px;color:var(--text-muted)">Click the map to aim, select club & shape, then hit SWING!</div>'
+          : pm.scores
+              .map((s) => {
+                const d = s.strokes - s.par;
+                const col = d < 0 ? '#6ce89c' : d > 0 ? '#f08a8a' : '#fff';
+                return `<div class="hole-row"><div class="hole-row-top"><span>Hole #${s.holeNumber} (P${s.par})</span><span style="color:${col}">${s.strokes}</span></div></div>`;
+              })
+              .join('');
+    }
+
+    const lbBody = document.getElementById('leaderboard-body');
+    if (lbBody && state.tournament.active) {
+      lbBody.innerHTML = state.tournament.competitors
+        .map(
+          (c, i) => `
+          <div class="hole-row" style="${c.isPlayer ? 'border-color: var(--accent-gold); background: rgba(240,207,107,0.16);' : ''}">
+            <div class="hole-row-top">
+              <span>#${i + 1} ${escapeHtml(c.name)}</span>
+              <span style="color:${c.scoreToPar < 0 ? '#6ce89c' : c.scoreToPar > 0 ? '#f08a8a' : '#fff'}">
+                ${c.scoreToPar === 0 ? 'E' : c.scoreToPar > 0 ? '+' + c.scoreToPar : c.scoreToPar}
+              </span>
+            </div>
+            <div style="font-size:10px;color:var(--text-muted)">Thru ${c.holesFinished} hole(s)</div>
+          </div>`
+        )
+        .join('');
+    }
+    return;
+  }
+
+  setText('holes-header', `Holes (${state.holes.length}/18)`);
+  setText('holes-par-total', `P${totalPar}`);
+  setText('ticker-rep', `R${Math.round(state.economy.reputation)}`);
+
+  const holeList = document.getElementById('hole-list-body');
+  if (holeList) {
+    if (state.holes.length === 0) {
+      holeList.innerHTML = '<div style="font-size:11.5px;color:var(--text-muted)">No holes yet! Use Holes → New Hole below.</div>';
+    } else {
+      holeList.innerHTML = state.holes
+        .map((h, i) => {
+          const avg = h.playsToday > 0 ? ` • Avg ${(h.totalStrokes / h.playsToday).toFixed(1)}` : '';
+          return `
+          <div class="hole-row" data-action="focus-hole" data-val="${i}">
+            <div class="hole-row-top">
+              <span>${h.isSignature ? '⭐ ' : ''}#${h.number} ${escapeHtml(h.name)}</span>
+              <div style="display:flex;align-items:center;gap:4px">
+                <span style="color:var(--accent-gold)">P${h.ratings.par} • ${h.ratings.overall.toFixed(1)}★</span>
+                <button class="btn btn-primary btn-mini" data-action="play-single-hole" data-val="${i}" title="Play Hole #${h.number}">▶</button>
+              </div>
+            </div>
+            <div style="font-size:9.5px;color:var(--text-muted);margin-bottom:4px">
+              <span style="color:#8effb4;font-weight:700">${escapeHtml(h.ratings.archetypeLabel)}</span> • ${h.ratings.yards}y${avg}
+            </div>
+            <div class="mini-bars">
+              <div>Len<div class="mini-bar-track"><div class="mini-bar-fill" style="width:${h.ratings.lengthScore}%;background:#59c987"></div></div></div>
+              <div>Dif<div class="mini-bar-track"><div class="mini-bar-fill" style="width:${h.ratings.difficulty}%;background:#f08a5d"></div></div></div>
+              <div>Img<div class="mini-bar-track"><div class="mini-bar-fill" style="width:${h.ratings.imagination}%;background:#6ec1e4"></div></div></div>
+              <div>Bty<div class="mini-bar-track"><div class="mini-bar-fill" style="width:${h.ratings.beauty}%;background:#e88cd4"></div></div></div>
+            </div>
+          </div>`;
+        })
+        .join('');
+    }
+  }
+
+  const newsBody = document.getElementById('news-list-body');
+  if (newsBody) {
+    newsBody.innerHTML = state.news
+      .slice(0, 6)
+      .map((n) => `<div class="news-item ${n.kind}"><strong>D${n.day}:</strong> ${escapeHtml(n.text)}</div>`)
+      .join('');
+  }
+
+  const mm = document.getElementById('minimap-canvas') as HTMLCanvasElement | null;
+  if (mm) renderMinimapCanvas(mm, state, cam, window.innerWidth, window.innerHeight);
+}
+
+function renderSaveLoadModal(modeKind: 'save' | 'load'): string {
+  const isSave = modeKind === 'save';
+  const slotsHtml = Array.from({ length: MAX_SAVE_SLOTS }, (_, i) => {
+    const slot = i + 1;
+    const sum = getSlotSummary(slot);
+    const biomeName = sum ? BIOMES[sum.theme as BiomeTheme]?.name || sum.theme : '';
+    return `
+      <div class="save-slot ${sum ? 'filled' : 'empty'}">
+        <div class="save-slot-info">
+          <div class="save-slot-title">Slot ${slot}${sum ? ` <span class="save-slot-tag">${biomeName}</span>` : ''}</div>
+          <div class="save-slot-meta">${sum ? `${escapeHtml(sum.courseName)} • ${sum.holes} holes • $${sum.cash.toLocaleString()} • ${formatSaveTime(sum.savedAt)}` : 'Empty slot'}</div>
+        </div>
+        <div class="save-slot-actions">
+          ${
+            isSave
+              ? `<button class="btn ${sum ? '' : 'btn-primary'}" data-action="save-slot" data-val="${slot}">${sum ? 'Overwrite' : 'Save Here'}</button>`
+              : `<button class="btn ${sum ? 'btn-primary' : ''}" ${sum ? '' : 'disabled'} data-action="load-slot" data-val="${slot}">${sum ? 'Load' : 'Empty'}</button>`
+          }
+          ${sum ? `<button class="btn btn-danger save-slot-delete" data-action="delete-slot" data-val="${slot}" title="Delete Slot ${slot}">${SVG_ICONS.trash}</button>` : ''}
+        </div>
+      </div>`;
+  }).join('');
+
+  const auto = getAutosaveSummary();
+  const autoHtml = auto
+    ? `
+      <div class="save-slot autosave">
+        <div class="save-slot-info">
+          <div class="save-slot-title">Autosave <span class="save-slot-tag">Safety copy</span></div>
+          <div class="save-slot-meta">${escapeHtml(auto.courseName)} • ${auto.holes} holes • $${auto.cash.toLocaleString()} • ${formatSaveTime(auto.savedAt)}</div>
+        </div>
+        <div class="save-slot-actions">
+          <button class="btn" data-action="load-autosave">Load</button>
+          <button class="btn btn-danger save-slot-delete" data-action="delete-autosave" title="Delete Autosave">${SVG_ICONS.trash}</button>
+        </div>
+      </div>`
+    : '';
+
+  return `
+    <div class="modal-backdrop" data-action="backdrop-close">
+      <div class="modal-card save-modal">
+        <div class="modal-title-row">
+          <h3 class="modal-title">${isSave ? `${SVG_ICONS.save} Save Resort` : `${SVG_ICONS.folder} Load Resort`}</h3>
+          <button class="btn" data-action="close-modal">${SVG_ICONS.close} Close</button>
+        </div>
+        <p style="margin:0 0 10px;color:var(--text-muted);font-size:12.5px;line-height:1.45">
+          ${isSave ? 'Choose a slot to save the current resort. Overwriting replaces that slot.' : 'Choose a save slot to load. Your current unsaved course will be replaced.'}
+        </p>
+        <div class="save-slots">${slotsHtml}</div>
+        ${autoHtml}
+        <div style="display:flex;justify-content:flex-end;margin-top:12px">
+          <button class="btn" data-action="close-modal">Done</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderModal(): void {
+  if (modal === 'none') {
+    modalRoot.innerHTML = '';
+    return;
+  }
+
+  if (modal === 'welcome') {
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-card" style="text-align:center;max-width:560px">
+          <div class="brand-crest" style="width:44px;height:44px;margin:0 auto 10px;font-size:22px">${SVG_ICONS.crest}</div>
+          <h2 style="margin:0 0 4px;font-size:26px;letter-spacing:.5px">Cozy Golf</h2>
+          <p style="margin:0 0 14px;color:var(--accent-gold);font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:1.4px">Portable Resort Designer</p>
+          <p style="margin:0 0 16px;color:var(--text-muted);font-size:13.5px;line-height:1.5">
+            Design dream golf courses, sculpt rolling fairways, manage your luxury resort, play your own holes, and host championships.
+            Built with high-DPI stylized visuals and procedural audio.
+          </p>
+          <div style="display:flex;justify-content:center;gap:10px;margin-top:16px;flex-wrap:wrap">
+            <button class="btn btn-primary" style="padding:10px 22px;font-size:14px" data-action="close-modal">${SVG_ICONS.crest} Continue Current Resort</button>
+            <button class="btn btn-gold" style="padding:10px 22px;font-size:14px" data-action="welcome-play">${SVG_ICONS.golfer} Play Starter Course Now</button>
+            <button class="btn btn-danger" style="padding:10px 18px" data-action="new-resort">${SVG_ICONS.sprout} New Generated Resort</button>
+            <button class="btn" style="padding:10px 18px" data-action="new-blank-resort">${SVG_ICONS.blank} Blank Resort</button>
+            ${hasAnySave() ? `<button class="btn" style="padding:10px 18px" data-action="load-local">${SVG_ICONS.folder} Resume Saved Resort</button>` : ''}
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (modal === 'save' || modal === 'load') {
+    modalRoot.innerHTML = renderSaveLoadModal(modal);
+    return;
+  }
+
+  if (modal === 'settings') {
+    const s = state.settings;
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop" data-action="backdrop-close">
+        <div class="modal-card">
+          <div class="modal-title-row">
+            <h3 class="modal-title">${SVG_ICONS.settings} Settings</h3>
+            <button class="btn" data-action="close-modal">${SVG_ICONS.close} Close</button>
+          </div>
+
+          <div style="font-size:12px;color:var(--text-muted);margin:2px 0 10px;line-height:1.45">Built-in modern stylized visuals and procedural audio. No external game assets are loaded.</div>
+
+          <div class="setting-row">
+            <span data-label="sfx-vol">Sound Effects Volume (${Math.round(s.sfxVolume * 100)}%)</span>
+            <input type="range" min="0" max="100" value="${Math.round(s.sfxVolume * 100)}" data-input="sfx-vol" />
+          </div>
+
+          <div class="setting-row">
+            <span data-label="music-vol">Music Volume (${Math.round(s.musicVolume * 100)}%)</span>
+            <input type="range" min="0" max="100" value="${Math.round(s.musicVolume * 100)}" data-input="music-vol" />
+          </div>
+
+          <div class="setting-row mobile-speed-setting">
+            <span>Simulation Speed</span>
+            <div class="seg-group">
+              ${['0', '1', '2', '3']
+                .map(
+                  (v) =>
+                    `<button class="seg-btn ${s.simSpeed === Number(v) ? 'active' : ''}" data-action="speed" data-val="${v}" title="${v === '0' ? 'Pause' : `Speed ${v}×`}">${v === '0' ? '⏸' : `${v}×`}</button>`
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <span>Display Options</span>
+            <div class="controls-strip">
+              <button class="btn ${s.muted ? 'btn-danger' : ''}" data-action="toggle-mute">${s.muted ? `${SVG_ICONS.speakerOff} Muted` : `${SVG_ICONS.speaker} Sound On`}</button>
+              <button class="btn ${s.showGrid ? 'btn-gold' : ''}" data-action="toggle-grid">Grid: ${s.showGrid ? 'ON' : 'OFF'}</button>
+              <button class="btn ${s.showHoleLines ? 'btn-gold' : ''}" data-action="toggle-lines">Hole Arcs: ${s.showHoleLines ? 'ON' : 'OFF'}</button>
+              <button class="btn ${s.showBubbles ? 'btn-gold' : ''}" data-action="toggle-bubbles">Bubbles: ${s.showBubbles ? 'ON' : 'OFF'}</button>
+              <button class="btn ${s.showGuests !== false ? 'btn-gold' : ''}" data-action="toggle-guests">Guests: ${s.showGuests !== false ? 'ON' : 'OFF'}</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <span>Resort Biome (Re-Theme Current Course)</span>
+            <div class="seg-group">
+              ${(['parkland', 'desert', 'links', 'tropical'] as const)
+                .map(
+                  (b) =>
+                    `<button class="seg-btn ${state.theme === b ? 'active' : ''}" data-action="biome" data-val="${b}">${BIOMES[b].name.split(' ')[0]}</button>`
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <div class="setting-row" style="border-bottom:none;padding-top:14px">
+            <span>Save / New Resort</span>
+            <div class="controls-strip">
+              <button class="btn btn-primary" data-action="save-local">${SVG_ICONS.save} Save Game</button>
+              <button class="btn" data-action="title-screen">${SVG_ICONS.home} Title Screen</button>
+              <button class="btn" data-action="undo" title="Undo (Ctrl+Z)">${SVG_ICONS.undo} Undo</button>
+              <button class="btn" data-action="redo" title="Redo (Ctrl+Y)">${SVG_ICONS.redo} Redo</button>
+              <button class="btn" data-action="load-local">${SVG_ICONS.folder} Load Save</button>
+              <button class="btn" data-action="export-json">${SVG_ICONS.download} Export JSON</button>
+              <button class="btn" data-action="import-json">${SVG_ICONS.upload} Import JSON</button>
+              <button class="btn btn-danger" data-action="new-resort">${SVG_ICONS.sprout} New Resort</button>
+              <button class="btn" data-action="new-blank-resort" title="Start from clear, generated-free land">${SVG_ICONS.blank} Blank Resort</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (modal === 'resort') {
+    const { buildingUpkeep, staffWages, turfUpkeep } = getDailyUpkeepBreakdown(state);
+    const fairFee = Math.round(35 + state.economy.courseRating * 26 + state.holes.length * 4);
+    const parcels = state.economy.unlockedParcels;
+
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop" data-action="backdrop-close">
+        <div class="modal-card">
+          <div class="modal-title-row">
+            <h3 class="modal-title">${SVG_ICONS.resort} Resort Management & Finances</h3>
+            <button class="btn" data-action="close-modal">${SVG_ICONS.close} Close</button>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <strong data-label="greens-fee">Greens Fee: $${state.economy.greensFee}</strong>
+              <div style="font-size:11px;color:var(--text-muted)">Suggested fair price for ${state.economy.courseRating.toFixed(1)}★ (${state.holes.length} holes): ~$${fairFee}</div>
+            </div>
+            <input type="range" min="20" max="240" step="5" value="${state.economy.greensFee}" data-input="greens-fee" />
+          </div>
+
+          <div class="setting-row">
+            <span>Daily Operating Costs</span>
+            <span>Buildings: $${buildingUpkeep} • Staff: $${staffWages} • Turf: $${turfUpkeep} (<strong>$${buildingUpkeep + staffWages + turfUpkeep}/day</strong>)</span>
+          </div>
+
+          <h4 style="color:var(--accent-gold);margin:14px 0 6px 0">${SVG_ICONS.land} Expand Resort Land ($12,000 per parcel)</h4>
+          <div class="parcel-grid">
+            ${(['north', 'south', 'east', 'west'] as const)
+              .map(
+                (side) => `
+              <button class="btn ${parcels[side] ? 'btn-primary' : ''}" data-action="buy-parcel" data-val="${side}" ${parcels[side] ? 'disabled' : ''}>
+                ${parcels[side] ? `✅ ${side.toUpperCase()} Owned` : `➕ Buy ${side.toUpperCase()} Parcel ($12,000)`}
+              </button>`
+              )
+              .join('')}
+          </div>
+
+          <h4 style="color:var(--accent-gold);margin:14px 0 6px 0">${SVG_ICONS.staff} Staff Roster (${state.staff.length})</h4>
+          <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
+            <button class="btn" data-action="hire" data-val="groundskeeper">+ Groundskeeper ($400)</button>
+            <button class="btn" data-action="hire" data-val="drinkcart">+ Drink Cart ($600)</button>
+            <button class="btn" data-action="hire" data-val="marshal">+ Marshal ($500)</button>
+          </div>
+          ${
+            state.staff.length === 0
+              ? '<div style="font-size:12px;color:var(--text-muted)">No staff hired yet.</div>'
+              : state.staff
+                  .map(
+                    (s) => `
+              <div class="setting-row" style="padding:5px 0">
+                <span>${escapeHtml(s.name)} <em style="color:var(--text-muted)">(${escapeHtml(s.role)} • Lv.${s.level || 1}, $${s.wage}/d)</em></span>
+                <div style="display:flex;gap:5px;flex-wrap:wrap">
+                  ${(s.level || 1) < 5 ? `<button class="btn" data-action="upgrade-staff" data-val="${escapeHtml(s.id)}" title="Upgrade to Level ${(s.level || 1) + 1}">⬆ Lv.${(s.level || 1) + 1} ($${getStaffUpgradeCost(s.role, s.level || 1).toLocaleString()})</button>` : ''}
+                  <button class="btn btn-danger" data-action="fire" data-val="${escapeHtml(s.id)}">Fire</button>
+                </div>
+              </div>`
+                  )
+                  .join('')
+          }
+
+          <h4 style="color:var(--accent-gold);margin:14px 0 6px 0">${SVG_ICONS.facility} Facility Upgrades</h4>
+          ${state.buildings
+            .map(
+              (b) =>
+                `<div class="setting-row" style="padding:5px 0"><span>${BUILDING_INFO[b.type].label} <em style="color:var(--text-muted)">(Lv.${b.level || 1})</em></span>${(b.level || 1) < 6 ? `<button class="btn" data-action="upgrade-building" data-val="${escapeHtml(b.id)}">⬆ Lv.${(b.level || 1) + 1} ($${getBuildingUpgradeCost(b.type, b.level || 1).toLocaleString()})</button>` : '<span style="color:var(--accent-gold);font-size:11px">MAX</span>'}</div>`
+            )
+            .join('')}
+
+          <h4 style="color:var(--accent-gold);margin:14px 0 6px 0">${SVG_ICONS.ledger} Daily Financial Ledger</h4>
+          ${
+            state.economy.ledger.length === 0
+              ? '<div style="font-size:12px;color:var(--text-muted)">Ledger updates at the end of Day 1.</div>'
+              : `
+            <table class="ledger-table">
+              <thead><tr><th>Day</th><th>Golfers</th><th>Greens</th><th>Amenities</th><th>Costs</th><th>Net</th></tr></thead>
+              <tbody>
+                ${state.economy.ledger
+                  .slice(0, 8)
+                  .map(
+                    (l) => `
+                  <tr>
+                    <td>Day ${l.day}</td>
+                    <td>${l.golfersServed}</td>
+                    <td>$${l.greensFees.toLocaleString()}</td>
+                    <td>$${l.amenityIncome.toLocaleString()}</td>
+                    <td>-$${(l.upkeep + l.staffWages).toLocaleString()}</td>
+                    <td style="font-weight:700;color:${l.net >= 0 ? '#82f09e' : '#f08080'}">${l.net >= 0 ? '+' : '-'}$${Math.abs(l.net).toLocaleString()}</td>
+                  </tr>`
+                  )
+                  .join('')}
+              </tbody>
+            </table>`
+          }
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (modal === 'tournaments') {
+    const wonIds = state.tournament.completedTrophies;
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop" data-action="backdrop-close">
+        <div class="modal-card">
+          <div class="modal-title-row">
+            <h3 class="modal-title">${SVG_ICONS.trophy} Championship Tournaments</h3>
+            <button class="btn" data-action="close-modal">${SVG_ICONS.close} Close</button>
+          </div>
+          <p style="font-size:12.5px;color:var(--text-muted);margin-top:0">
+            Host prestigious events on your course! Compete across all your holes against touring pros for huge cash purses, reputation, and trophies.
+          </p>
+          <div style="margin-bottom:12px;font-size:13px">
+            <strong>Trophy Case:</strong>
+            ${
+              wonIds.length === 0
+                ? '<span style="color:var(--text-muted)"> No trophies won yet</span>'
+                : wonIds
+                    .map((id) => {
+                      const def = TOURNAMENTS.find((t) => t.id === id);
+                      return def ? `<span style="margin-left:8px">${def.trophyIcon} ${def.name}</span>` : '';
+                    })
+                    .join('')
+            }
+          </div>
+          ${TOURNAMENTS.map((t) => {
+            const okHoles = state.holes.length >= t.minHoles;
+            const okRating = state.economy.courseRating >= t.minRating;
+            const okCash = state.economy.cash >= t.entryFee;
+            const canHost = okHoles && okRating && okCash;
+            const won = wonIds.includes(t.id);
+            return `
+              <div class="tournament-card">
+                <div>
+                  <div style="font-weight:800;font-size:14px;color:var(--accent-gold)">
+                    ${t.trophyIcon} ${t.name} ${won ? '<span style="color:#82f09e;font-size:11px">★ CHAMPION</span>' : ''}
+                  </div>
+                  <div style="font-size:11.5px;color:var(--text-muted);margin-top:3px">
+                    Req: <span style="color:${okHoles ? '#82f09e' : '#f08080'}">${t.minHoles}+ Holes</span> •
+                    <span style="color:${okRating ? '#82f09e' : '#f08080'}">${t.minRating.toFixed(1)}★ Rating</span> •
+                    Host Fee: $${t.entryFee.toLocaleString()}
+                  </div>
+                  <div style="font-size:12px;margin-top:2px">
+                    1st Prize Purse: <strong style="color:#82f09e">$${t.purse.toLocaleString()}</strong> • +${t.reputationReward} Reputation
+                  </div>
+                </div>
+                <button class="btn ${canHost ? 'btn-gold' : ''}" data-action="host-tournament" data-val="${t.id}" ${canHost ? '' : 'disabled'}>
+                  ${canHost ? 'Host & Play →' : 'Locked'}
+                </button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  } else if (modal === 'skills') {
+    const prof = state.playerProfile;
+    const hasRange = state.buildings.some((b) => b.type === 'driving_range');
+    const skillList: Array<{ key: PlayerSkillKey; icon: string; label: string; desc: string; bonus: string }> = [
+      {
+        key: 'power',
+        icon: '💪',
+        label: 'Power',
+        desc: 'Increases maximum carry distance across all woods, irons, and wedges.',
+        bonus: `${Math.round((getPlayerPowerMult(state) - 1) * 100) >= 0 ? '+' : ''}${Math.round((getPlayerPowerMult(state) - 1) * 100)}% Carry`,
+      },
+      {
+        key: 'accuracy',
+        icon: '🎯',
+        label: 'Accuracy',
+        desc: 'Tightens landing dispersion cone and widens the swing meter sweet spot.',
+        bonus: `Sweet Spot ${Math.round(getPlayerSweetSpotHalfWidth(state) * 100)}%`,
+      },
+      {
+        key: 'putting',
+        icon: '⛳',
+        label: 'Putting',
+        desc: 'Steadies the putting meter and improves cup capture & tap-in range.',
+        bonus: `-${Math.round(scaleSkillWithSoftCap(prof.skills.putting) * 3.8)}% Meter Spd`,
+      },
+      {
+        key: 'recovery',
+        icon: '🏜️',
+        label: 'Recovery',
+        desc: 'Cuts rough, deep rough, and sand bunker lie penalties.',
+        bonus: `-${Math.round(Math.min(75, scaleSkillWithSoftCap(prof.skills.recovery) * 5.5))}% Lie Penalty`,
+      },
+      {
+        key: 'spin',
+        icon: '🌀',
+        label: 'Spin & Shape',
+        desc: 'Enhances Fade / Draw shot shaping and green-holding backspin.',
+        bonus: `+${Math.round((scaleSkillWithSoftCap(prof.skills.spin) - 1) * 7)}% Curve & Bite`,
+      },
+    ];
+
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop" data-action="backdrop-close">
+        <div class="modal-card">
+          <div class="modal-title-row">
+            <h2 class="modal-title">${SVG_ICONS.golfer} Pro Golfer Skills — ${escapeHtml(prof.name)}</h2>
+            <button class="btn sq-btn-xs" data-action="close-modal">${SVG_ICONS.close}</button>
+          </div>
+
+          <div class="skill-hero-bar">
+            <div style="display:flex;align-items:center;gap:12px">
+              <div class="skill-lvl-badge">LVL ${prof.level}</div>
+              <div>
+                <div style="font-size:13px;font-weight:800">XP: ${prof.xp} / 100 <span style="color:var(--text-muted);font-weight:600;margin-left:6px">• Rounds: ${prof.careerRounds} • Birdies: ${prof.careerBirdies} • Eagles: ${prof.careerEagles} • Wins: ${prof.careerWins}</span></div>
+                <div class="skill-xp-track"><div class="skill-xp-fill" style="width:${Math.min(100, prof.xp)}%"></div></div>
+              </div>
+            </div>
+            <div class="skill-pts-pill ${prof.skillPoints > 0 ? 'has-pts' : ''}">
+              ${prof.skillPoints} Skill Pt${prof.skillPoints === 1 ? '' : 's'}
+            </div>
+          </div>
+
+          <div class="skill-list">
+            ${skillList
+              .map((sk) => {
+                const lv = prof.skills[sk.key];
+                const canUp = prof.skillPoints > 0 && lv < 20;
+                const pips = Array.from({ length: 20 }, (_, i) => `<span class="skill-pip ${i < lv ? 'filled' : ''}"></span>`).join('');
+                return `
+                  <div class="skill-row">
+                    <div class="skill-row-info">
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                        <strong>${sk.icon} ${sk.label} <span style="color:var(--accent-gold);margin-left:4px">${lv}/20</span></strong>
+                        <span class="skill-bonus-tag">${sk.bonus}</span>
+                      </div>
+                      <div class="skill-pips">${pips}</div>
+                      <div style="font-size:11px;color:var(--text-muted)">${sk.desc}</div>
+                    </div>
+                    <button class="btn sq-btn ${canUp ? 'btn-primary' : ''}" data-action="upgrade-skill" data-val="${sk.key}" ${canUp ? '' : 'disabled'} title="Spend 1 Skill Point">＋</button>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+
+          <div class="tournament-card" style="margin-top:12px;margin-bottom:0">
+            <div>
+              <strong style="color:var(--accent-gold)">🎯 Driving Range Pro Coaching</strong>
+              <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px">
+                ${hasRange ? 'Take a coaching session at your Driving Range to gain +45 Pro XP immediately!' : 'Build a Driving Range on your course to unlock Pro Coaching sessions (+45 XP).'}
+              </div>
+            </div>
+            <button class="btn ${hasRange && state.economy.cash >= 300 ? 'btn-gold' : ''}" data-action="practice-lesson" ${hasRange && state.economy.cash >= 300 ? '' : 'disabled'}>
+              Train ($300)
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+}
+
+hudRoot.addEventListener('mouseover', (e) => {
+  const el = (e.target as HTMLElement).closest('[data-tool-hover]') as HTMLElement | null;
+  if (el) {
+    const id = el.dataset.toolHover as ToolId;
+    if (hoverToolId !== id) {
+      hoverToolId = id;
+      const tip = document.getElementById('tool-tooltip-text');
+      if (tip) tip.textContent = getToolDescription(id);
+    }
+  }
+});
+
+hudRoot.addEventListener('mouseout', (e) => {
+  if ((e.target as HTMLElement).closest('[data-tool-hover]') && hoverToolId) {
+    hoverToolId = null;
+    const tip = document.getElementById('tool-tooltip-text');
+    if (tip) tip.textContent = getToolDescription(state.selectedTool);
+  }
+});
+
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (state.uiFanOpen && !(e.target as HTMLElement).closest('.fan-menu')) {
+      state.uiFanOpen = false;
+      renderHud();
+    }
+  },
+  true
+);
+
+document.addEventListener('click', (e) => {
+  const el = (e.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
+  if (!el) return;
+  audioEngine.unlock();
+
+  const action = el.dataset.action!;
+  const val = el.dataset.val ?? '';
+
+  if (state.uiFanOpen && action !== 'toggle-fan') {
+    state.uiFanOpen = false;
+  }
+
+  if (action === 'backdrop-close') {
+    if (e.target === el) {
+      modal = 'none';
+      renderModal();
+    }
+    return;
+  }
+
+  switch (action) {
+    case 'mode':
+      applyAssetMode(val as AssetMode);
+      break;
+    case 'vis-override':
+      state.settings.visualModeOverride = val as AssetMode | 'auto';
+      appEl.setAttribute('data-mode', resolveVisualMode(state));
+      audioEngine.playSfx('ui_click', state.settings);
+      renderHud();
+      renderModal();
+      break;
+    case 'aud-override':
+      state.settings.audioModeOverride = val as AssetMode | 'auto';
+      audioEngine.syncMusic(state.theme, state.settings);
+      audioEngine.playSfx('ui_click', state.settings);
+      renderModal();
+      break;
+    case 'rotate-map': {
+      const nextRot = ((Number(state.settings.mapRotation) + 1) % 4) as 0 | 1 | 2 | 3;
+      state.settings.mapRotation = nextRot;
+      audioEngine.playSfx('ui_click', state.settings);
+      centerCameraOnGrid(state.mapWidth / 2, state.mapHeight / 2);
+      renderHud();
+      if (modal === 'settings') renderModal();
+      showToast(`Map rotated ${nextRot * 90}°.`);
+      break;
+    }
+    case 'speed':
+      state.settings.simSpeed = Number(val) as 0 | 1 | 2 | 3;
+      if (Number(val) > 0) state.settings.lastSimSpeed = Number(val) as 1 | 2 | 3;
+      audioEngine.playSfx('ui_click', state.settings);
+      renderHud();
+      if (modal === 'settings') renderModal();
+      break;
+    case 'toggle-drawer':
+      drawerCollapsed = !drawerCollapsed;
+      audioEngine.playSfx('ui_click', state.settings);
+      renderHud();
+      break;
+    case 'toggle-mobile-drawer':
+      mobileDrawerOpen = !mobileDrawerOpen;
+      audioEngine.playSfx('ui_click', state.settings);
+      renderHud();
+      break;
+    case 'zoom-in':
+      cam.zoom = Math.min(1.85, cam.zoom * 1.18);
+      audioEngine.playSfx('ui_click', state.settings);
+      break;
+    case 'zoom-out':
+      cam.zoom = Math.max(0.42, cam.zoom * 0.85);
+      audioEngine.playSfx('ui_click', state.settings);
+      break;
+    case 'recenter':
+      if (state.playMode.active) {
+        centerCameraOnGrid(state.playMode.ballX, state.playMode.ballY);
+      } else {
+        centerCameraOnGrid(20, 22);
+      }
+      audioEngine.playSfx('ui_click', state.settings);
+      break;
+    case 'fullscreen':
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+      } else {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      }
+      break;
+    case 'cat': {
+      state.selectedCategory = val as ToolCategory;
+      state.pendingTee = null;
+      const first = TOOL_CATALOG.find((t) => t.cat === val);
+      if (first) state.selectedTool = first.id;
+      audioEngine.playSfx('ui_click', state.settings);
+      renderHud();
+      break;
+    }
+    case 'tool': {
+      const toolId = val as ToolId;
+      if (isToolLocked(state, toolId)) {
+        showToast(getUnlockMessage(toolId));
+        audioEngine.playSfx('ui_wrong', state.settings);
+        break;
+      }
+      state.selectedTool = toolId;
+      state.pendingTee = null;
+      audioEngine.playSfx('ui_click', state.settings);
+      renderHud();
+      break;
+    }
+    case 'cycle-style':
+      state.buildingStyle = (state.buildingStyle + 1) % 3;
+      showToast(`Building style ${state.buildingStyle + 1} selected.`);
+      renderHud();
+      break;
+    case 'rotate-btn':
+      triggerRotateAction();
+      break;
+    case 'brush':
+      state.brushSize = Number(val) as 1 | 2 | 3;
+      audioEngine.playSfx('ui_click', state.settings);
+      renderHud();
+      break;
+    case 'open-modal':
+      state.pendingTee = null;
+      modal = val as ModalId;
+      audioEngine.playSfx('ui_click', state.settings);
+      renderModal();
+      break;
+    case 'undo':
+      if (state.playMode.active) showToast('Exit play before undoing.');
+      else handleUndoAction();
+      break;
+    case 'redo':
+      if (state.playMode.active) showToast('Exit play before redoing.');
+      else handleRedoAction();
+      break;
+    case 'title-screen':
+      modal = 'welcome';
+      audioEngine.syncMusic(state.theme, state.settings);
+      audioEngine.playSfx('ui_click', state.settings);
+      renderModal();
+      break;
+    case 'close-modal':
+      modal = 'none';
+      audioEngine.syncMusic(state.theme, state.settings);
+      audioEngine.playSfx('ui_click', state.settings);
+      renderModal();
+      break;
+    case 'welcome-play': {
+      const res = startPlayMode(state, 'full_round');
+      modal = 'none';
+      audioEngine.syncMusic(state.theme, state.settings);
+      renderModal();
+      if (res.ok && state.holes[0]) {
+        centerCameraOnGrid(state.holes[0].teeX, state.holes[0].teeY);
+      }
+      renderHud();
+      if (!res.ok) showToast(res.message || 'Build at least 1 hole first!');
+      break;
+    }
+    case 'play-course': {
+      const res = startPlayMode(state, 'full_round');
+      if (!res.ok && res.message) showToast(res.message);
+      else if (state.holes[0]) {
+        centerCameraOnGrid(state.holes[0].teeX, state.holes[0].teeY);
+        showToast('Play Mode! Click the map to aim, pick club & shot shape, then hit SWING!');
+      }
+      renderHud();
+      break;
+    }
+    case 'play-single-hole': {
+      e.stopPropagation();
+      const idx = Number(val);
+      const res = startPlayMode(state, 'single_hole', idx);
+      if (res.ok && state.holes[idx]) {
+        centerCameraOnGrid(state.holes[idx].teeX, state.holes[idx].teeY);
+        showToast(`Playing Hole #${state.holes[idx].number}!`);
+      }
+      renderHud();
+      break;
+    }
+    case 'exit-play':
+      exitPlayMode(state);
+      renderHud();
+      break;
+    case 'focus-hole': {
+      const idx = Number(val);
+      const hole = state.holes[idx];
+      if (hole) {
+        centerCameraOnGrid((hole.teeX + hole.greenX) / 2, (hole.teeY + hole.greenY) / 2);
+        audioEngine.playSfx('ui_click', state.settings);
+      }
+      break;
+    }
+    case 'club':
+      setPlayClub(state, Number(val));
+      renderHud();
+      break;
+    case 'shape':
+      setPlayShotShape(state, val as ShotShape);
+      renderHud();
+      break;
+    case 'swing':
+      triggerSwingStep(state);
+      window.__cozyGolfDirty = true;
+      renderHud();
+      break;
+    case 'quick-hit':
+      quickHitShot(state);
+      window.__cozyGolfDirty = true;
+      renderHud();
+      break;
+    case 'next-hole':
+      advanceToNextPlayHole(state);
+      if (state.playMode.active) {
+        const nextH = state.holes[state.playMode.holeIndices[state.playMode.currentIdx]];
+        if (nextH) centerCameraOnGrid(nextH.teeX, nextH.teeY);
+      }
+      window.__cozyGolfDirty = true;
+      renderHud();
+      break;
+    case 'upgrade-skill': {
+      const res = upgradePlayerSkill(state, val as PlayerSkillKey);
+      if (res.ok) window.__cozyGolfDirty = true;
+      showToast(res.message);
+      renderModal();
+      renderHud();
+      break;
+    }
+    case 'practice-lesson': {
+      const res = takeDrivingRangeLesson(state);
+      if (res.ok) window.__cozyGolfDirty = true;
+      showToast(res.message);
+      renderModal();
+      renderHud();
+      break;
+    }
+    case 'host-tournament': {
+      const def = TOURNAMENTS.find((t) => t.id === val);
+      if (!def) break;
+      const res = startPlayMode(state, 'tournament', 0, def);
+      if (!res.ok && res.message) {
+        showToast(res.message);
+      } else {
+        modal = 'none';
+        renderModal();
+        if (state.holes[0]) centerCameraOnGrid(state.holes[0].teeX, state.holes[0].teeY);
+        showToast(`${def.name} has begun — good luck!`);
+        renderHud();
+      }
+      break;
+    }
+    case 'hire': {
+      const snap = captureSnapshot(state);
+      const res = hireStaff(state, val as StaffRole);
+      if (res.ok) {
+        pushUndoSnapshot(snap);
+        window.__cozyGolfDirty = true;
+      }
+      showToast(res.message);
+      updateHudTick();
+      if (modal === 'resort') renderModal();
+      break;
+    }
+    case 'upgrade-staff': {
+      const snap = captureSnapshot(state);
+      const res = upgradeStaff(state, val);
+      if (res.ok) {
+        pushUndoSnapshot(snap);
+        window.__cozyGolfDirty = true;
+      }
+      showToast(res.message);
+      updateHudTick();
+      renderHud();
+      if (modal === 'resort') renderModal();
+      break;
+    }
+    case 'upgrade-building': {
+      const snap = captureSnapshot(state);
+      const res = upgradeBuilding(state, val);
+      if (res.ok) {
+        pushUndoSnapshot(snap);
+        window.__cozyGolfDirty = true;
+      }
+      showToast(res.message);
+      updateHudTick();
+      renderHud();
+      if (modal === 'resort') renderModal();
+      break;
+    }
+    case 'fire': {
+      const snap = captureSnapshot(state);
+      const prevLen = state.staff.length;
+      fireStaff(state, val);
+      if (state.staff.length !== prevLen) {
+        pushUndoSnapshot(snap);
+        window.__cozyGolfDirty = true;
+      }
+      if (state.selectedStaffId === val) state.selectedStaffId = null;
+      updateHudTick();
+      renderHud();
+      if (modal === 'resort') renderModal();
+      break;
+    }
+    case 'buy-parcel': {
+      const snap = captureSnapshot(state);
+      const res = buyLandParcel(state, val as 'north' | 'south' | 'east' | 'west');
+      if (res.ok) {
+        pushUndoSnapshot(snap);
+        window.__cozyGolfDirty = true;
+        needsModalBgRender = true;
+      }
+      showToast(res.message);
+      updateHudTick();
+      renderModal();
+      break;
+    }
+    case 'biome':
+      switchBiomeTheme(state, val as BiomeTheme);
+      window.__cozyGolfDirty = true;
+      needsModalBgRender = true;
+      renderHud();
+      renderModal();
+      break;
+    case 'toggle-mute':
+      state.settings.muted = !state.settings.muted;
+      audioEngine.syncMusic(state.theme, state.settings);
+      renderHud();
+      if (modal === 'settings') renderModal();
+      break;
+    case 'toggle-pause':
+      if (!state.playMode.active) {
+        if (state.settings.simSpeed === 0) {
+          state.settings.simSpeed = state.settings.lastSimSpeed || 1;
+        } else {
+          state.settings.lastSimSpeed = state.settings.simSpeed as 1 | 2 | 3;
+          state.settings.simSpeed = 0;
+        }
+        showToast(state.settings.simSpeed === 0 ? 'Simulation paused.' : 'Simulation resumed.');
+        audioEngine.playSfx('ui_click', state.settings);
+        renderHud();
+        if (modal === 'settings') renderModal();
+      }
+      break;
+    case 'close-selection':
+      state.selectedEntityId = null;
+      state.selectedStaffId = null;
+      state.movingBuildingId = null;
+      renderHud();
+      break;
+    case 'toggle-fan':
+      state.uiFanOpen = !state.uiFanOpen;
+      renderHud();
+      break;
+    case 'move-building':
+      if (state.movingBuildingId === val) {
+        state.movingBuildingId = null;
+        showToast('Move cancelled.');
+      } else {
+        state.movingBuildingId = val;
+        state.selectedTool = 'select';
+        showToast('Move mode: tap a new location. Use Cancel to stop.');
+      }
+      renderHud();
+      break;
+    case 'cancel-move':
+      state.movingBuildingId = null;
+      showToast('Move cancelled.');
+      renderHud();
+      break;
+    case 'rotate-building': {
+      const b = state.buildings.find((x) => x.id === val);
+      if (b) {
+        const snap = captureSnapshot(state);
+        b.rotation = (((b.rotation ?? 0) + 1) % 4) as 0 | 1 | 2 | 3;
+        pushUndoSnapshot(snap);
+        window.__cozyGolfDirty = true;
+        audioEngine.playSfx('ui_click', state.settings);
+        showToast(`${BUILDING_INFO[b.type].label} rotated ${b.rotation * 90}°.`);
+        updateHudTick();
+        renderHud();
+      }
+      break;
+    }
+    case 'demolish-building': {
+      const snap = captureSnapshot(state);
+      const res = demolishBuilding(state, val);
+      if (res.ok) {
+        pushUndoSnapshot(snap);
+        window.__cozyGolfDirty = true;
+      }
+      showToast(res.message);
+      updateHudTick();
+      renderHud();
+      if (modal === 'resort') renderModal();
+      break;
+    }
+    case 'cycle-speed': {
+      const cur = state.settings.simSpeed;
+      const nxt: 1 | 2 | 3 = cur === 1 ? 2 : cur === 2 ? 3 : 1;
+      state.settings.simSpeed = nxt;
+      state.settings.lastSimSpeed = nxt;
+      showToast(`${nxt}× simulation speed.`);
+      audioEngine.playSfx('ui_click', state.settings);
+      renderHud();
+      if (modal === 'settings') renderModal();
+      break;
+    }
+    case 'toggle-grid':
+      state.settings.showGrid = !state.settings.showGrid;
+      renderModal();
+      break;
+    case 'toggle-lines':
+      state.settings.showHoleLines = !state.settings.showHoleLines;
+      renderModal();
+      break;
+    case 'toggle-bubbles':
+      state.settings.showBubbles = !state.settings.showBubbles;
+      renderModal();
+      break;
+    case 'toggle-guests':
+      state.settings.showGuests = state.settings.showGuests === false;
+      showToast(`Guests ${state.settings.showGuests ? 'shown' : 'hidden'}.`);
+      renderModal();
+      renderHud();
+      break;
+    case 'save-local':
+      if (state.playMode.active) showToast('Finish or exit the current round before saving the resort.');
+      else {
+        modal = 'save';
+        renderModal();
+      }
+      break;
+    case 'load-local':
+      if (state.playMode.active) {
+        showToast('Finish or exit the current round before loading.');
+        break;
+      }
+      if (hasAnySave()) {
+        modal = 'load';
+        renderModal();
+      } else {
+        showToast('No saved resorts found.');
+      }
+      break;
+    case 'save-slot': {
+      if (state.playMode.active) {
+        showToast('Finish or exit the current round before saving the resort.');
+        break;
+      }
+      const slot = Number(val);
+      if (!Number.isInteger(slot) || slot < 1 || slot > MAX_SAVE_SLOTS) break;
+      if (saveToSlot(slot, serializeState(state))) {
+        window.__cozyGolfDirty = false;
+        audioEngine.playSfx('cash', state.settings);
+        modal = 'none';
+        renderModal();
+        renderHud();
+        showToast(`Saved resort to Slot ${slot}.`);
+      } else {
+        showToast('Could not write browser storage — kept in memory only.');
+      }
+      break;
+    }
+    case 'load-slot': {
+      if (state.playMode.active) {
+        showToast('Finish or exit the current round before loading.');
+        break;
+      }
+      if (window.__cozyGolfDirty && !window.confirm('Load a saved resort? Unsaved changes will be lost.')) break;
+      const slot = Number(val);
+      const raw = readSlotRaw(slot);
+      const loaded = raw ? deserializeState(raw) : null;
+      if (!loaded) {
+        showToast('That save slot is empty or invalid.');
+        break;
+      }
+      applyLoadedResortState(loaded, `Loaded "${loaded.courseName}" from Slot ${slot}!`);
+      break;
+    }
+    case 'delete-slot': {
+      const slot = Number(val);
+      if (!Number.isInteger(slot) || slot < 1 || slot > MAX_SAVE_SLOTS) break;
+      deleteSlot(slot);
+      renderModal();
+      showToast(`Deleted Slot ${slot}.`);
+      break;
+    }
+    case 'load-autosave': {
+      if (state.playMode.active) {
+        showToast('Finish or exit the current round before loading.');
+        break;
+      }
+      if (window.__cozyGolfDirty && !window.confirm('Load autosave? Unsaved changes will be lost.')) break;
+      const raw = readAutosaveRaw();
+      const loaded = raw ? deserializeState(raw) : null;
+      if (!loaded) {
+        showToast('No autosave found.');
+        break;
+      }
+      applyLoadedResortState(loaded, `Loaded autosave "${loaded.courseName}"!`);
+      break;
+    }
+    case 'delete-autosave':
+      deleteAutosave();
+      renderModal();
+      showToast('Deleted autosave.');
+      break;
+    case 'export-json': {
+      const blob = new Blob([serializeState(state)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${state.courseName.toLowerCase().replace(/\s+/g, '_')}.cozy-golf.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('Exported course JSON!');
+      break;
+    }
+    case 'import-json': {
+      if (state.playMode.active) {
+        showToast('Finish or exit the current round before importing.');
+        break;
+      }
+      if (window.__cozyGolfDirty && !window.confirm('Import a resort file? Unsaved changes will be lost.')) break;
+      const inp = document.createElement('input');
+      inp.type = 'file';
+      inp.accept = '.json,application/json';
+      inp.onchange = () => {
+        const f = inp.files?.[0];
+        if (!f) return;
+        const rdr = new FileReader();
+        rdr.onload = () => {
+          const loaded = deserializeState(String(rdr.result ?? ''));
+          if (loaded) {
+            applyLoadedResortState(loaded, `Imported "${loaded.courseName}"!`);
+          } else {
+            showToast('Invalid Cozy Golf save file.');
+          }
+        };
+        rdr.readAsText(f);
+      };
+      inp.click();
+      break;
+    }
+    case 'new-blank-resort': {
+      if (
+        !window.confirm(
+          'Start a blank resort? All current terrain, holes and buildings will be cleared. A backup is kept in browser storage.'
+        )
+      ) {
+        break;
+      }
+      safeStorageSet(`${SAVE_KEY}_backup`, serializeState(state));
+      const themes: BiomeTheme[] = ['parkland', 'desert', 'links', 'tropical'];
+      const nextTheme = themes[(themes.indexOf(state.theme) + 1) % themes.length];
+      const names: Record<BiomeTheme, string> = {
+        parkland: 'Emerald Valley Golf Resort',
+        desert: 'Red Canyon Oasis Club',
+        links: 'Highland Dunes Links',
+        tropical: 'Coral Cove Island Resort',
+      };
+      const prevSettings = { ...state.settings };
+      const prevProfile = state.playerProfile;
+      const prevTrophies = state.tournament.completedTrophies;
+      proceduralSprites.evictThemeCaches();
+      clearProceduralBuildingCache();
+      state = createBlankResortState(nextTheme, names[nextTheme]);
+      clearHistory();
+      state.settings = prevSettings;
+      state.playerProfile = prevProfile;
+      state.tournament.completedTrophies = prevTrophies;
+      state.selectedTool = 'select';
+      syncIsoView(state);
+      centerCameraOnGrid(20, 22);
+      modal = 'none';
+      needsModalBgRender = true;
+      lastAutosaveDay = state.economy.day;
+      window.__cozyGolfDirty = true;
+      audioEngine.syncMusic(state.theme, state.settings);
+      renderModal();
+      renderHud();
+      showToast(`Blank ${BIOMES[nextTheme].name} resort ready — build from scratch!`);
+      break;
+    }
+    case 'new-resort': {
+      if (
+        !window.confirm(
+          'Start a new resort? Unsaved changes to the current course will be lost. A backup of the current resort is kept in browser storage.'
+        )
+      ) {
+        break;
+      }
+      safeStorageSet(`${SAVE_KEY}_backup`, serializeState(state));
+      const themes: BiomeTheme[] = ['parkland', 'desert', 'links', 'tropical'];
+      const nextTheme = themes[(themes.indexOf(state.theme) + 1) % themes.length];
+      const names: Record<BiomeTheme, string> = {
+        parkland: 'Emerald Valley Golf Resort',
+        desert: 'Red Canyon Oasis Club',
+        links: 'Highland Dunes Links',
+        tropical: 'Coral Cove Island Resort',
+      };
+      const prevSettings = { ...state.settings };
+      const prevProfile = state.playerProfile;
+      const prevTrophies = state.tournament.completedTrophies;
+      proceduralSprites.evictThemeCaches();
+      clearProceduralBuildingCache();
+      state = createRandomResortState(nextTheme, names[nextTheme]);
+      clearHistory();
+      state.settings = prevSettings;
+      state.playerProfile = prevProfile;
+      state.tournament.completedTrophies = prevTrophies;
+      syncIsoView(state);
+      centerCameraOnGrid(20, 22);
+      modal = 'none';
+      needsModalBgRender = true;
+      lastAutosaveDay = state.economy.day;
+      window.__cozyGolfDirty = true;
+      audioEngine.syncMusic(state.theme, state.settings);
+      renderModal();
+      renderHud();
+      showToast(`Started new ${BIOMES[nextTheme].name} resort! Career profile and trophies kept.`);
+      break;
+    }
+  }
+});
+
+function applyLoadedResortState(loaded: GameState, toastMsg: string): void {
+  proceduralSprites.evictThemeCaches();
+  clearProceduralBuildingCache();
+  state = loaded;
+  syncIsoView(state);
+  clearHistory();
+  modal = 'none';
+  needsModalBgRender = true;
+  lastAutosaveDay = state.economy.day;
+  window.__cozyGolfDirty = false;
+  audioEngine.syncMusic(state.theme, state.settings);
+  renderModal();
+  renderHud();
+  showToast(toastMsg);
+}
+
+document.addEventListener('input', (e) => {
+  const inp = e.target as HTMLInputElement;
+  const kind = inp.dataset.input;
+  if (!kind) return;
+
+  if (kind === 'sfx-vol') {
+    state.settings.sfxVolume = Number(inp.value) / 100;
+    const lbl = document.querySelector('[data-label="sfx-vol"]');
+    if (lbl) lbl.textContent = `Sound Effects Volume (${Math.round(state.settings.sfxVolume * 100)}%)`;
+  } else if (kind === 'music-vol') {
+    state.settings.musicVolume = Number(inp.value) / 100;
+    audioEngine.syncMusic(state.theme, state.settings);
+    const lbl = document.querySelector('[data-label="music-vol"]');
+    if (lbl) lbl.textContent = `Music Volume (${Math.round(state.settings.musicVolume * 100)}%)`;
+  } else if (kind === 'greens-fee') {
+    state.economy.greensFee = Number(inp.value);
+    window.__cozyGolfDirty = true;
+    const lbl = document.querySelector('[data-label="greens-fee"]');
+    if (lbl) lbl.textContent = `Greens Fee: $${state.economy.greensFee}`;
+    updateHudTick();
+  }
+});
+
+let lastFrame = performance.now();
+function gameLoop(now: number): void {
+  const dt = Math.min(0.05, (now - lastFrame) / 1000);
+  lastFrame = now;
+  const activePlay = modal === 'none' || state.playMode.active;
+
+  if (activePlay) {
+    const panSpd = (420 / cam.zoom) * dt;
+    if (keysHeld.has('w') || keysHeld.has('arrowup')) cam.y -= panSpd;
+    if (keysHeld.has('s') || keysHeld.has('arrowdown')) cam.y += panSpd;
+    if (keysHeld.has('a') || keysHeld.has('arrowleft')) cam.x -= panSpd;
+    if (keysHeld.has('d') || keysHeld.has('arrowright')) cam.x += panSpd;
+
+    stepSimulation(state, dt);
+    vfxEngine.stepVfx(state, dt);
+
+    if (state.playMode.active) {
+      stepPlayMode(state, dt);
+      if (state.playMode.phase !== lastRenderedPlayPhase || state.playMode.currentIdx !== lastRenderedPlayIdx) {
+        renderHud();
+      }
+      const pBall = state.balls.find((b) => b.isPlayerBall);
+      if (pBall) {
+        syncIsoView(state);
+        const [rx, ry] = rotateGridForView(pBall.x, pBall.y);
+        const targetX = (rx - ry) * 32;
+        const targetY = (rx + ry) * 16 - 20;
+        cam.x += (targetX - cam.x) * Math.min(1, dt * 4);
+        cam.y += (targetY - cam.y) * Math.min(1, dt * 4);
+      }
+    }
+  }
+
+  try {
+    if (activePlay || needsModalBgRender) {
+      renderGame(ctx, window.innerWidth, window.innerHeight, state, cam, {
+        hoverTile,
+        timeSec: now / 1000,
+      });
+      needsModalBgRender = false;
+    }
+  } catch (err) {
+    console.error('Render error', err);
+  }
+
+  if (state.playMode.active && (state.playMode.phase === 'swing_power' || state.playMode.phase === 'swing_accuracy')) {
+    const needle = document.querySelector('.swing-needle') as HTMLElement | null;
+    if (needle) needle.style.left = `${(state.playMode.swingMeter * 100).toFixed(1)}%`;
+  }
+
+  if (now - lastHudTick > 280) {
+    lastHudTick = now;
+    try {
+      updateHudTick();
+    } catch (err) {
+      console.error('HUD error', err);
+    }
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+window.__cozyGolfDirty = false;
+
+let lastAutosaveDay = state.economy.day;
+window.setInterval(() => {
+  if (state.economy.day !== lastAutosaveDay) {
+    lastAutosaveDay = state.economy.day;
+    if (modal === 'none' || state.playMode.active) {
+      window.__cozyGolfDirty = true;
+    }
+  }
+}, 1000);
+
+window.addEventListener('beforeunload', () => {
+  if (window.__cozyGolfDirty && modal !== 'welcome') {
+    try {
+      writeAutosave(serializeState(state));
+    } catch {
+      // Ignore storage error
+    }
+  }
+});
+
+window.setInterval(() => {
+  if (window.__cozyGolfDirty && modal !== 'welcome') {
+    try {
+      writeAutosave(serializeState(state));
+    } catch {
+      // Ignore storage error
+    }
+  }
+}, 45000);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && window.__cozyGolfDirty && modal !== 'welcome') {
+    try {
+      writeAutosave(serializeState(state));
+    } catch {
+      // Ignore storage error
+    }
+  }
+});
+
+renderHud();
+renderModal();
+requestAnimationFrame(gameLoop);
+
+if (
+  !isStandaloneEmbeddedBuild() &&
+  (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
+  'serviceWorker' in navigator
+) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}

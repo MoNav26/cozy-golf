@@ -402,6 +402,10 @@ function stepBalls(state: GameState, dt: number): void {
         b.vx = 0;
         b.vy = 0;
         b.phase = 'stopped';
+        if (tile.prop === 'ob_stake') {
+          b.oob = true;
+          vfxEngine.spawnFloatingText(b.x, b.y, 'OB Stake!', '#ff7675');
+        }
       }
     }
   }
@@ -450,6 +454,11 @@ function stepDayAndEconomy(state: GameState, dt: number): void {
       else if (b.type === 'marina') passiveBuildingIncome += Math.round(130 * (1 + (lv - 1) * 0.28));
       else if (b.type === 'castle') passiveBuildingIncome += Math.round(180 * (1 + (lv - 1) * 0.3));
       else if (b.type === 'driving_range') passiveBuildingIncome += Math.round(85 * (1 + (lv - 1) * 0.25));
+      else if (b.type === 'halfway_house') passiveBuildingIncome += Math.round(65 * (1 + (lv - 1) * 0.25));
+      else if (b.type === 'practice_green') passiveBuildingIncome += Math.round(75 * (1 + (lv - 1) * 0.25));
+      else if (b.type === 'tennis_court') passiveBuildingIncome += Math.round(110 * (1 + (lv - 1) * 0.28));
+      else if (b.type === 'pool_spa') passiveBuildingIncome += Math.round(165 * (1 + (lv - 1) * 0.3));
+      else if (b.type === 'helipad') passiveBuildingIncome += Math.round(260 * (1 + (lv - 1) * 0.35));
     }
     const amenityTotal = state.economy.todayAmenityIncome + passiveBuildingIncome;
     const todayPrize = Math.round(state.economy.todayTournamentPrize || 0);
@@ -491,7 +500,10 @@ function stepDayAndEconomy(state: GameState, dt: number): void {
 }
 
 function spawnGolfer(state: GameState): void {
-  const tmpl = GOLFER_ROSTER[Math.floor(Math.random() * GOLFER_ROSTER.length)];
+  const helipads = state.buildings.filter((b) => b.type === 'helipad').length;
+  const vipPool = helipads > 0 ? GOLFER_ROSTER.filter((r) => r.personality === 'Wealthy' || r.personality === 'Celebrity' || r.personality === 'Pro') : [];
+  const useVip = vipPool.length > 0 && Math.random() < Math.min(0.65, 0.32 + helipads * 0.14);
+  const tmpl = (useVip ? vipPool : GOLFER_ROSTER)[Math.floor(Math.random() * (useVip ? vipPool : GOLFER_ROSTER).length)];
   const ch = state.buildings.find((b) => b.type === 'clubhouse');
   const startX = ch ? ch.x + ch.size * 0.5 : state.holes[0].teeX;
   const startY = ch ? ch.y + ch.size * 0.5 : state.holes[0].teeY;
@@ -1113,6 +1125,30 @@ function stepStaff(state: GameState, dt: number): void {
             s.targetY = zt.y + 0.5;
           }
         }
+      } else if (s.role === 'caddy') {
+        const assisted = state.golfers.find(
+          (g) => Math.hypot(g.x - s.x, g.y - s.y) < 3.5 + (lv - 1) * 0.6 && g.mood < 96
+        );
+        if (assisted) {
+          const tip = Math.round(18 * (1 + (lv - 1) * 0.25));
+          assisted.skill = Math.min(0.98, assisted.skill + 0.008);
+          assisted.mood = Math.min(100, assisted.mood + 8);
+          assisted.bubble = { icon: 'happy', text: `Great read! +$${tip}`, ttl: 2.2 };
+          state.economy.cash += tip;
+          state.economy.todayAmenityIncome += tip;
+        }
+        const zoneGolfers = state.golfers.filter((g) => inZone(g.x, g.y));
+        const nextG = zoneGolfers.length > 0 ? zoneGolfers[Math.floor(Math.random() * zoneGolfers.length)] : null;
+        if (nextG) {
+          s.targetX = nextG.x;
+          s.targetY = nextG.y;
+        } else if (hasZone) {
+          const zt = pickZoneWalkable();
+          if (zt) {
+            s.targetX = zt.x + 0.5;
+            s.targetY = zt.y + 0.5;
+          }
+        }
       }
     } else {
       if ((!s.waypoints || s.waypoints.length === 0) && segmentCrossesWater(state, s.x, s.y, s.targetX, s.targetY)) {
@@ -1385,7 +1421,7 @@ function stepGolfers(state: GameState, dt: number): void {
         const wantSnack = g.hunger > 55;
         const wantShop = g.mood > 70 && Math.random() < 0.32;
         const candidates = wantSnack
-          ? state.buildings.filter((b) => b.type === 'snackbar')
+          ? state.buildings.filter((b) => b.type === 'snackbar' || b.type === 'halfway_house')
           : wantShop
           ? state.buildings.filter(
               (b) =>
@@ -1394,7 +1430,11 @@ function stepGolfers(state: GameState, dt: number): void {
                 b.type === 'casino' ||
                 b.type === 'marina' ||
                 b.type === 'castle' ||
-                b.type === 'driving_range'
+                b.type === 'driving_range' ||
+                b.type === 'practice_green' ||
+                b.type === 'tennis_court' ||
+                b.type === 'pool_spa' ||
+                b.type === 'helipad'
             )
           : [];
         let bldg: typeof state.buildings[number] | null = null;

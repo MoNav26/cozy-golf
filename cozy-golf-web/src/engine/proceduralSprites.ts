@@ -353,6 +353,112 @@ class ProceduralSpriteStore {
         }
       }
       tctx.globalAlpha = 1;
+    } else if (terrain === 'fescue') {
+      const dark = shadeHex(baseCol, -28);
+      const golden = '#d9c66a';
+      const tip = '#efe08d';
+      for (let i = 0; i < 620; i++) {
+        const fx = hash2d(i, 41, v + 11) * S;
+        const fy = hash2d(i, 42, v + 17) * S;
+        const h = 6 + hash2d(i, 43, v) * 6;
+        const lean = (hash2d(i, 44, v) - 0.35) * 4.5;
+        tctx.strokeStyle = i % 4 === 0 ? tip : i % 2 === 0 ? golden : dark;
+        tctx.lineWidth = 1.1;
+        tctx.globalAlpha = i % 4 === 0 ? 0.5 : 0.38;
+        tctx.beginPath();
+        tctx.moveTo(fx, fy);
+        tctx.quadraticCurveTo(fx + lean * 0.4, fy - h * 0.6, fx + lean, fy - h);
+        tctx.stroke();
+        if (i % 6 === 0) {
+          tctx.fillStyle = tip;
+          tctx.globalAlpha = 0.55;
+          tctx.fillRect(fx + lean - 1, fy - h - 1, 2.2, 2.2);
+        }
+      }
+      tctx.globalAlpha = 1;
+    } else if (terrain === 'pine_straw') {
+      const nA = shadeHex(baseCol, 22);
+      const nB = shadeHex(baseCol, -22);
+      const nC = '#c98842';
+      for (let i = 0; i < 980; i++) {
+        const px = hash2d(i, 51, v + 3) * S;
+        const py = hash2d(i, 52, v + 7) * S;
+        const ang = hash2d(i, 53, v) * Math.PI * 2;
+        const len = 4 + hash2d(i, 54, v) * 5.5;
+        tctx.strokeStyle = i % 5 === 0 ? nC : i % 2 === 0 ? nA : nB;
+        tctx.lineWidth = 1.15;
+        tctx.globalAlpha = 0.48;
+        tctx.beginPath();
+        tctx.moveTo(px, py);
+        tctx.lineTo(px + Math.cos(ang) * len, py + Math.sin(ang) * len * 0.65);
+        tctx.stroke();
+      }
+      for (let i = 0; i < 42; i++) {
+        const cx = hash2d(i, 55, v) * S;
+        const cy = hash2d(i, 56, v) * S;
+        tctx.fillStyle = '#5c3b1e';
+        tctx.globalAlpha = 0.42;
+        tctx.beginPath();
+        tctx.ellipse(cx, cy, 2.5, 1.6, hash2d(i, 57, v) * 3, 0, Math.PI * 2);
+        tctx.fill();
+      }
+      tctx.globalAlpha = 1;
+    } else if (terrain === 'marsh') {
+      tctx.fillStyle = '#24453a';
+      tctx.globalAlpha = 0.38;
+      tctx.fillRect(0, 0, S, S);
+      for (let i = 0; i < 65; i++) {
+        const px = hash2d(i, 61, v + 13) * S;
+        const py = hash2d(i, 62, v + 19) * S;
+        tctx.fillStyle = i % 2 === 0 ? '#2b6f75' : '#3d8f92';
+        tctx.globalAlpha = 0.34;
+        tctx.beginPath();
+        tctx.ellipse(px, py, 7 + hash2d(i, 63, v) * 9, 3.5 + hash2d(i, 64, v) * 4, 0.2, 0, Math.PI * 2);
+        tctx.fill();
+      }
+      for (let i = 0; i < 380; i++) {
+        const rx = hash2d(i, 65, v) * S;
+        const ry = hash2d(i, 66, v) * S;
+        tctx.strokeStyle = i % 3 === 0 ? '#6ca862' : '#264d2b';
+        tctx.lineWidth = 1.2;
+        tctx.globalAlpha = 0.45;
+        tctx.beginPath();
+        tctx.moveTo(rx, ry);
+        tctx.lineTo(rx + (hash2d(i, 67, v) - 0.5) * 3, ry - 6 - hash2d(i, 68, v) * 5);
+        tctx.stroke();
+      }
+      tctx.globalAlpha = 1;
+    } else if (terrain === 'retaining_wall') {
+      const mortar = shadeHex(baseCol, -38);
+      const hi = shadeHex(baseCol, 24);
+      tctx.fillStyle = mortar;
+      tctx.fillRect(0, 0, S, S);
+      const rows = 10;
+      const rowH = S / rows;
+      for (let r = 0; r < rows; r++) {
+        const cols = 8;
+        const colW = S / cols;
+        const off = (r & 1) * (colW * 0.5);
+        for (let ci = -1; ci <= cols; ci++) {
+          const sx = ci * colW + off + 1;
+          const sy = r * rowH + 1;
+          const sw = colW - 2.2;
+          const sh = rowH - 2.2;
+          const shade = Math.round((hash2d(ci + 5, r, v + 3) - 0.5) * 20);
+          tctx.fillStyle = shadeHex(baseCol, shade);
+          tctx.globalAlpha = 0.95;
+          tctx.fillRect(sx, sy, sw, sh);
+          tctx.strokeStyle = hi;
+          tctx.globalAlpha = 0.35;
+          tctx.lineWidth = 0.9;
+          tctx.beginPath();
+          tctx.moveTo(sx, sy + sh);
+          tctx.lineTo(sx, sy);
+          tctx.lineTo(sx + sw, sy);
+          tctx.stroke();
+        }
+      }
+      tctx.globalAlpha = 1;
     }
 
     const pat = ctx.createPattern(c, 'repeat');
@@ -561,7 +667,8 @@ class ProceduralSpriteStore {
     if (prop.startsWith('bridge')) {
       const isWood = prop === 'bridge_wood';
       const isRope = prop === 'bridge_rope';
-      const pal = isWood
+      const isCovered = prop === 'bridge_covered';
+      const pal = isWood || isCovered
         ? { a: '#8b5a32', b: '#c98d52', c: '#e0b47c', d: '#7e512d', e: '#5b3a1e' }
         : isRope
         ? { a: '#6f4a28', b: '#ad7c4b', c: '#d0a36b', d: '#82552f', e: '#4e341e' }
@@ -620,7 +727,14 @@ class ProceduralSpriteStore {
         ctx.stroke();
       }
 
-      if (isRope) {
+      if (isCovered) {
+        // Barn-red timber covered bridge housing & shingled gable roof
+        poly([[cx - 42, gy + 2], [cx - 42, gy - 22], [cx + 32, gy - 34], [cx + 32, gy - 10]], '#8c2c24', '#4d1814', 1);
+        poly([[cx - 32, gy + 16], [cx - 32, gy - 8], [cx + 42, gy - 20], [cx + 42, gy + 4]], '#b5382e', '#4d1814', 1);
+        poly([[cx - 42, gy + 2], [cx - 32, gy + 16], [cx - 32, gy - 6], [cx - 42, gy - 20]], '#3b2416', '#f2e8d2', 1.1);
+        poly([[cx - 46, gy - 20], [cx - 37, gy - 33], [cx + 37, gy - 45], [cx + 28, gy - 32]], '#634f45', '#362b25', 1);
+        poly([[cx - 37, gy - 33], [cx - 28, gy - 6], [cx + 46, gy - 18], [cx + 37, gy - 45]], '#4a3a32', '#362b25', 1);
+      } else if (isRope) {
         // Wooden corner stakes + sagging twin catenary ropes
         ctx.strokeStyle = '#5b3a1e';
         ctx.lineWidth = 3.2;
@@ -675,6 +789,306 @@ class ProceduralSpriteStore {
         ctx.strokeStyle = pal.e;
         ctx.lineWidth = 0.9;
         ctx.strokeRect(cx + 3, gy - 10, 7, 6);
+      }
+      this.propSprites.set(key, c);
+      return c;
+    }
+
+    if (prop === 'shrub') {
+      drawShadow(26, 12, 6, 4);
+      const cols = ['#1b4d25', '#2a7034', '#429c48', '#68c463'];
+      const puffs: Array<[number, number, number, number]> = [
+        [cx - 12, gy - 8, 12, 0],
+        [cx + 12, gy - 9, 12, 1],
+        [cx, gy - 14, 15, 2],
+        [cx - 6, gy - 20, 11, 3],
+        [cx + 7, gy - 18, 10, 2],
+      ];
+      for (const [px, py, pr, ci] of puffs) {
+        ctx.fillStyle = cols[Math.max(0, ci - 1)];
+        ctx.beginPath();
+        ctx.arc(px + 1, py + 2, pr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = cols[ci];
+        ctx.beginPath();
+        ctx.arc(px - 1, py - 1, pr * 0.88, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      for (const [fx, fy, fc] of [
+        [cx - 8, gy - 16, '#ff6b9d'],
+        [cx + 6, gy - 20, '#ffe066'],
+        [cx + 12, gy - 12, '#ff6b9d'],
+        [cx - 1, gy - 24, '#fff7cc'],
+      ] as const) {
+        ctx.fillStyle = fc;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      this.propSprites.set(key, c);
+      return c;
+    }
+
+    if (prop === 'stone_wall') {
+      drawShadow(34, 15, 6, 4);
+      poly([[cx - 32, gy - 2], [cx + 12, gy - 24], [cx + 28, gy - 16], [cx - 16, gy + 6]], '#9e9585', '#5c5549', 0.9);
+      poly([[cx - 32, gy - 2], [cx - 16, gy + 6], [cx - 16, gy + 20], [cx - 32, gy + 12]], '#7d7567', '#4a453c', 0.9);
+      poly([[cx - 16, gy + 6], [cx + 28, gy - 16], [cx + 28, gy - 2], [cx - 16, gy + 20]], '#686155', '#4a453c', 0.9);
+      poly([[cx - 34, gy - 5], [cx + 12, gy - 28], [cx + 30, gy - 19], [cx - 16, gy + 4]], '#bfb6a4', '#6b6457', 0.9);
+      ctx.strokeStyle = 'rgba(54, 48, 38, 0.5)';
+      ctx.lineWidth = 1.1;
+      for (let i = 1; i <= 4; i++) {
+        const t = i / 5;
+        const bx = cx - 16 + 44 * t;
+        const by = gy + 5 - 22 * t;
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx, by + 13);
+        ctx.stroke();
+      }
+      this.propSprites.set(key, c);
+      return c;
+    }
+
+    if (prop === 'lantern') {
+      drawShadow(18, 8, 5, 3);
+      poly([[cx - 7, gy], [cx, gy + 4], [cx + 7, gy], [cx, gy - 4]], '#8c8578', '#4f4a40', 0.9);
+      ctx.strokeStyle = '#1f2622';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(cx, gy);
+      ctx.lineTo(cx, gy - 56);
+      ctx.stroke();
+      ctx.strokeStyle = '#d4a644';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cx - 5, gy - 44);
+      ctx.lineTo(cx + 5, gy - 44);
+      ctx.stroke();
+      const lanG = ctx.createRadialGradient(cx, gy - 61, 1, cx, gy - 61, 10);
+      lanG.addColorStop(0, '#fffce0');
+      lanG.addColorStop(0.6, '#ffd666');
+      lanG.addColorStop(1, '#c98820');
+      ctx.fillStyle = lanG;
+      ctx.fillRect(cx - 5.5, gy - 67, 11, 12);
+      ctx.strokeStyle = '#1f2622';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(cx - 5.5, gy - 67, 11, 12);
+      poly([[cx - 8, gy - 67], [cx, gy - 75], [cx + 8, gy - 67]], '#1f2622');
+      this.propSprites.set(key, c);
+      return c;
+    }
+
+    if (prop === 'yardage_marker') {
+      drawShadow(18, 9, 4, 3);
+      poly([[cx - 10, gy + 2], [cx, gy + 7], [cx + 10, gy + 2], [cx + 10, gy - 14], [cx, gy - 9], [cx - 10, gy - 14]], '#b0aaa0', '#5e5a52', 1);
+      poly([[cx - 10, gy - 14], [cx, gy - 9], [cx + 10, gy - 14], [cx, gy - 19]], '#d8d2c6', '#6b675e', 0.9);
+      ctx.strokeStyle = '#f2efe6';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(cx + 8, gy);
+      ctx.lineTo(cx + 8, gy - 32);
+      ctx.stroke();
+      ctx.fillStyle = '#1f5e34';
+      ctx.fillRect(cx + 6.4, gy - 26, 3.2, 6);
+      ctx.fillRect(cx + 6.4, gy - 14, 3.2, 6);
+      ctx.fillStyle = '#f0cf6b';
+      ctx.beginPath();
+      ctx.arc(cx + 8, gy - 33.5, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      this.propSprites.set(key, c);
+      return c;
+    }
+
+    if (prop === 'ob_stake') {
+      drawShadow(14, 6, 4, 3);
+      ctx.strokeStyle = '#d4d0c4';
+      ctx.lineWidth = 3.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - 2, gy + 1);
+      ctx.lineTo(cx + 4, gy - 34);
+      ctx.stroke();
+      ctx.strokeStyle = '#e03c38';
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.moveTo(cx + 2.4, gy - 24.5);
+      ctx.lineTo(cx + 4, gy - 34);
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(cx + 4, gy - 35, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      this.propSprites.set(key, c);
+      return c;
+    }
+
+    if (prop === 'fountain') {
+      drawShadow(38, 18, 6, 4);
+      ctx.fillStyle = '#a89f8e';
+      ctx.beginPath();
+      ctx.ellipse(cx, gy - 2, 30, 14.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#dfd7c5';
+      ctx.beginPath();
+      ctx.ellipse(cx, gy - 6, 30, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#33a3c4';
+      ctx.beginPath();
+      ctx.ellipse(cx, gy - 6, 23, 10.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#c4bba8';
+      ctx.fillRect(cx - 4.5, gy - 28, 9, 22);
+      ctx.fillStyle = '#e8e0cf';
+      ctx.beginPath();
+      ctx.ellipse(cx, gy - 28, 14, 6.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4ec4e0';
+      ctx.beginPath();
+      ctx.ellipse(cx, gy - 28.5, 10.5, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(224, 252, 255, 0.85)';
+      ctx.lineWidth = 1.6;
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(cx, gy - 30);
+        ctx.quadraticCurveTo(cx + s * 6, gy - 44, cx + s * 10, gy - 28);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(cx, gy - 30);
+      ctx.lineTo(cx, gy - 48);
+      ctx.stroke();
+      this.propSprites.set(key, c);
+      return c;
+    }
+
+    if (prop === 'statue') {
+      drawShadow(28, 13, 6, 4);
+      poly([[cx - 18, gy + 1], [cx, gy + 10], [cx + 18, gy + 1], [cx, gy - 8]], '#cfc7b6', '#6b6457', 0.9);
+      poly([[cx - 12, gy - 1], [cx, gy + 5], [cx, gy - 22], [cx - 12, gy - 28]], '#dfd8c7', '#756e61', 0.9);
+      poly([[cx, gy + 5], [cx + 12, gy - 1], [cx + 12, gy - 28], [cx, gy - 22]], '#b8b0a0', '#635c50', 0.9);
+      poly([[cx - 12, gy - 28], [cx, gy - 22], [cx + 12, gy - 28], [cx, gy - 34]], '#ede6d5', '#6b6457', 0.9);
+      ctx.strokeStyle = '#6e4e24';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - 4, gy - 29);
+      ctx.lineTo(cx - 1, gy - 45);
+      ctx.lineTo(cx + 4, gy - 29);
+      ctx.moveTo(cx - 1, gy - 45);
+      ctx.lineTo(cx, gy - 59);
+      ctx.moveTo(cx, gy - 56);
+      ctx.lineTo(cx - 10, gy - 68);
+      ctx.stroke();
+      ctx.strokeStyle = '#c99b42';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cx - 10, gy - 68);
+      ctx.lineTo(cx + 8, gy - 78);
+      ctx.stroke();
+      ctx.fillStyle = '#9e7332';
+      ctx.beginPath();
+      ctx.arc(cx, gy - 62, 4, 0, Math.PI * 2);
+      ctx.fill();
+      this.propSprites.set(key, c);
+      return c;
+    }
+
+    if (prop === 'gazebo') {
+      drawShadow(42, 19, 8, 5);
+      poly([[cx - 32, gy], [cx, gy + 16], [cx + 32, gy], [cx, gy - 16]], '#dfd5bc', '#73654e', 1);
+      for (const [px, py] of [[cx - 26, gy], [cx - 13, gy + 8], [cx + 13, gy + 8], [cx + 26, gy], [cx - 14, gy - 8], [cx + 14, gy - 8]] as const) {
+        ctx.strokeStyle = '#f7f2e4';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px, py - 34);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#ebe4d1';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 26, gy - 12);
+      ctx.lineTo(cx - 13, gy - 4);
+      ctx.lineTo(cx + 13, gy - 4);
+      ctx.lineTo(cx + 26, gy - 12);
+      ctx.stroke();
+      poly([[cx - 36, gy - 34], [cx, gy - 18], [cx, gy - 64]], '#3f7d6e', '#264f45', 1);
+      poly([[cx, gy - 18], [cx + 36, gy - 34], [cx, gy - 64]], '#2d6155', '#21453c', 1);
+      poly([[cx - 36, gy - 34], [cx, gy - 50], [cx, gy - 64]], '#4d9180', '#264f45', 0.9);
+      poly([[cx, gy - 50], [cx + 36, gy - 34], [cx, gy - 64]], '#356b5e', '#21453c', 0.9);
+      ctx.strokeStyle = '#e6c253';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, gy - 64);
+      ctx.lineTo(cx, gy - 74);
+      ctx.stroke();
+      this.propSprites.set(key, c);
+      return c;
+    }
+
+    if (prop === 'sailboat') {
+      ctx.strokeStyle = 'rgba(220, 250, 255, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(cx, gy + 3, 28, 10, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      poly([[cx - 24, gy - 3], [cx + 24, gy - 3], [cx + 16, gy + 6], [cx - 18, gy + 6]], '#ffffff', '#223859', 1.2);
+      poly([[cx - 18, gy + 3], [cx + 18, gy + 3], [cx + 15, gy + 7], [cx - 15, gy + 7]], '#244775');
+      ctx.strokeStyle = '#735030';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 2, gy - 2);
+      ctx.lineTo(cx - 2, gy - 66);
+      ctx.stroke();
+      poly([[cx - 1, gy - 64], [cx - 1, gy - 12], [cx + 22, gy - 14]], '#fffcf2', '#cfd6dc', 1);
+      poly([[cx - 3, gy - 58], [cx - 3, gy - 14], [cx - 20, gy - 9]], '#f0f6fa', '#cfd6dc', 0.9);
+      poly([[cx - 2, gy - 66], [cx + 8, gy - 63], [cx - 2, gy - 60]], '#e0483e');
+      this.propSprites.set(key, c);
+      return c;
+    }
+
+    if (prop === 'grandstand') {
+      drawShadow(52, 23, 8, 5);
+      poly([[cx - 42, gy - 2], [cx + 14, gy - 30], [cx + 42, gy - 16], [cx - 14, gy + 12]], '#475059', '#252a30', 1);
+      const colors = ['#d9413b', '#3b82d9', '#e6b83c', '#45b864', '#f2e8cf'];
+      for (let tier = 0; tier < 4; tier++) {
+        const yOff = -tier * 8;
+        const xOff = tier * 5;
+        poly(
+          [[cx - 36 + xOff, gy + yOff], [cx + 12 + xOff, gy - 24 + yOff], [cx + 18 + xOff, gy - 21 + yOff], [cx - 30 + xOff, gy + 3 + yOff]],
+          tier % 2 ? '#c49058' : '#a87642',
+          '#54391c',
+          0.8
+        );
+        for (let sp = 0; sp < 6; sp++) {
+          const sx = cx - 30 + xOff + sp * 7.5;
+          const sy = gy + yOff - sp * 3.8 - 4;
+          ctx.fillStyle = colors[(tier + sp) % colors.length];
+          ctx.beginPath();
+          ctx.arc(sx, sy, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      poly([[cx - 24, gy - 54], [cx + 28, gy - 80], [cx + 44, gy - 44], [cx - 8, gy - 18]], '#1e5e34', '#f2d16b', 1.3);
+      this.propSprites.set(key, c);
+      return c;
+    }
+
+    if (prop === 'ruins') {
+      drawShadow(44, 20, 8, 5);
+      poly([[cx - 30, gy], [cx, gy + 15], [cx + 30, gy], [cx, gy - 15]], '#8f8b80', '#545149', 1);
+      for (const [colX, colY, colH] of [[cx - 14, gy - 1, 56], [cx + 14, gy - 1, 46]] as const) {
+        poly([[colX - 6, colY], [colX + 6, colY], [colX + 5, colY - colH], [colX - 5, colY - colH]], '#b5b0a4', '#636057', 1);
+        poly([[colX - 8, colY - colH], [colX + 8, colY - colH], [colX + 8, colY - colH - 5], [colX - 8, colY - colH - 5]], '#cfc9bc', '#636057', 0.9);
+      }
+      poly([[cx - 24, gy - 58], [cx + 10, gy - 52], [cx + 8, gy - 62], [cx - 26, gy - 68]], '#a6a194', '#57544c', 1);
+      ctx.fillStyle = '#4c803b';
+      for (const [mx, my, mr] of [[cx - 14, gy - 32, 4.5], [cx + 13, gy - 18, 4], [cx - 6, gy - 62, 5]] as const) {
+        ctx.beginPath();
+        ctx.ellipse(mx, my, mr, mr * 0.6, 0.2, 0, Math.PI * 2);
+        ctx.fill();
       }
       this.propSprites.set(key, c);
       return c;
@@ -1581,13 +1995,64 @@ class ProceduralSpriteStore {
           ctx.arc(cx + fx, cy + fy, 2.4, 0, Math.PI * 2);
           ctx.fill();
         }
-      } else if (terrain === 'water') {
-        ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+      } else if (terrain === 'water' || terrain === 'marsh') {
+        ctx.strokeStyle = terrain === 'marsh' ? 'rgba(130,220,165,0.6)' : 'rgba(255,255,255,0.6)';
         ctx.lineWidth = 1.4;
         ctx.beginPath();
         ctx.moveTo(cx - 8, cy);
         ctx.quadraticCurveTo(cx, cy - 3, cx + 8, cy);
         ctx.stroke();
+      } else if (terrain === 'fescue') {
+        ctx.strokeStyle = '#efe08d';
+        ctx.lineWidth = 1.3;
+        for (const ox of [-6, 0, 6]) {
+          ctx.beginPath();
+          ctx.moveTo(cx + ox, cy + 3);
+          ctx.lineTo(cx + ox + 2, cy - 6);
+          ctx.stroke();
+        }
+      } else if (terrain === 'pine_straw') {
+        ctx.strokeStyle = '#693c1e';
+        ctx.lineWidth = 1.3;
+        for (const [ox, oy] of [[-5, 0], [3, -2], [1, 4]] as const) {
+          ctx.beginPath();
+          ctx.moveTo(cx + ox - 4, cy + oy);
+          ctx.lineTo(cx + ox + 4, cy + oy + 2);
+          ctx.stroke();
+        }
+      } else if (terrain === 'retaining_wall') {
+        ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cx - 8, cy - 3, 16, 6);
+      }
+    } else if (toolId === 'hole_move_pin') {
+      drawIsoDiamond(biome.green[0], biome.cliffLeft, biome.cliffRight);
+      ctx.strokeStyle = '#ffe57f';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - 10, cy + 2);
+      ctx.lineTo(cx + 10, cy + 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + 1);
+      ctx.lineTo(cx, cy - 19);
+      ctx.stroke();
+      ctx.fillStyle = '#e63946';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 19);
+      ctx.lineTo(cx + 11, cy - 14.5);
+      ctx.lineTo(cx, cy - 10);
+      ctx.closePath();
+      ctx.fill();
+    } else if (toolId === 'hole_pro_tee') {
+      drawIsoDiamond(biome.tee[0], biome.cliffLeft, biome.cliffRight);
+      for (const [ox, fc] of [[-6, '#1c1f24'], [6, '#f2d16b']] as const) {
+        ctx.fillStyle = fc;
+        ctx.beginPath();
+        ctx.arc(cx + ox, cy, 3.2, 0, Math.PI * 2);
+        ctx.fill();
       }
     } else if (toolId === 'hole_tee') {
       drawIsoDiamond(biome.green[0], biome.cliffLeft, biome.cliffRight);

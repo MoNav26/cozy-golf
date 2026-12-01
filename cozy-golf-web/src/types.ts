@@ -12,7 +12,11 @@ export type TerrainType =
   | 'water'
   | 'path'
   | 'flower'
-  | 'rock';
+  | 'rock'
+  | 'fescue'
+  | 'pine_straw'
+  | 'marsh'
+  | 'retaining_wall';
 
 export type PropType =
   | 'none'
@@ -28,8 +32,20 @@ export type PropType =
   | 'bridge'
   | 'bridge_wood'
   | 'bridge_rope'
+  | 'bridge_covered'
   | 'bridge_walk'
   | 'bench'
+  | 'shrub'
+  | 'stone_wall'
+  | 'fountain'
+  | 'gazebo'
+  | 'lantern'
+  | 'ruins'
+  | 'statue'
+  | 'sailboat'
+  | 'ob_stake'
+  | 'yardage_marker'
+  | 'grandstand'
   | 'windmill'
   | 'lighthouse'
   | 'pagoda'
@@ -39,13 +55,18 @@ export type BuildingType =
   | 'clubhouse'
   | 'proshop'
   | 'snackbar'
+  | 'halfway_house'
+  | 'practice_green'
+  | 'tennis_court'
+  | 'pool_spa'
   | 'hotel'
   | 'driving_range'
   | 'marina'
   | 'cart_garage'
   | 'country_home'
   | 'castle'
-  | 'casino';
+  | 'casino'
+  | 'helipad';
 
 export type ToolCategory = 'terrain' | 'holes' | 'sculpt' | 'scenery' | 'buildings' | 'staff';
 
@@ -57,17 +78,23 @@ export type ToolId =
   | 'terrain_fairway'
   | 'terrain_rough'
   | 'terrain_deep_rough'
+  | 'terrain_fescue'
+  | 'terrain_pine_straw'
   | 'terrain_sand'
   | 'terrain_water'
+  | 'terrain_marsh'
   | 'terrain_path'
   | 'terrain_flower'
   | 'terrain_rock'
+  | 'terrain_retaining_wall'
   // Hole Builder
   | 'hole_tee'
   | 'hole_dogleg_l'
   | 'hole_dogleg_r'
   | 'hole_island'
   | 'hole_split'
+  | 'hole_move_pin'
+  | 'hole_pro_tee'
   | 'hole_green'
   | 'hole_delete'
   // Sculpt
@@ -80,11 +107,27 @@ export type ToolId =
   | 'prop_tree_maple_red'
   | 'prop_tree_pine'
   | 'prop_tree_palm'
+  | 'prop_tree_willow'
   | 'prop_tree_cactus'
+  | 'prop_tree_joshua'
+  | 'prop_tree_scots'
+  | 'prop_tree_cypress'
   | 'prop_bridge'
   | 'prop_bridge_wood'
   | 'prop_bridge_rope'
+  | 'prop_bridge_covered'
   | 'prop_bench'
+  | 'prop_shrub'
+  | 'prop_stone_wall'
+  | 'prop_lantern'
+  | 'prop_yardage_marker'
+  | 'prop_ob_stake'
+  | 'prop_fountain'
+  | 'prop_statue'
+  | 'prop_gazebo'
+  | 'prop_sailboat'
+  | 'prop_grandstand'
+  | 'prop_ruins'
   | 'prop_windmill'
   | 'prop_lighthouse'
   | 'prop_pagoda'
@@ -93,13 +136,18 @@ export type ToolId =
   | 'bldg_clubhouse'
   | 'bldg_proshop'
   | 'bldg_snackbar'
+  | 'bldg_halfway_house'
+  | 'bldg_practice_green'
+  | 'bldg_tennis_court'
+  | 'bldg_pool_spa'
   | 'bldg_hotel'
   | 'bldg_driving_range'
   | 'bldg_cart_garage'
   | 'bldg_marina'
   | 'bldg_country_home'
   | 'bldg_castle'
-  | 'bldg_casino';
+  | 'bldg_casino'
+  | 'bldg_helipad';
 
 export interface Tile {
   x: number;
@@ -169,7 +217,7 @@ export interface BuildingInstance {
   builtDay: number;
 }
 
-export type StaffRole = 'groundskeeper' | 'drinkcart' | 'marshal';
+export type StaffRole = 'groundskeeper' | 'drinkcart' | 'marshal' | 'caddy';
 
 export interface StaffMember {
   id: string;

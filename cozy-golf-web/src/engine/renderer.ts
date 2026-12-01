@@ -660,6 +660,32 @@ function drawTileTerrain(
     }
   }
 
+  if (tile.terrain === 'marsh') {
+    const sway = Math.sin(timeSec * 1.8 + tile.x + tile.y) * 1.4 * zoom;
+    ctx.strokeStyle = '#335e2c';
+    ctx.lineWidth = Math.max(1, 1.3 * zoom);
+    for (const [ox, oy] of [[-8, 1], [6, -2]] as const) {
+      ctx.beginPath();
+      ctx.moveTo(cx + ox * zoom, cy + oy * zoom);
+      ctx.lineTo(cx + ox * zoom + sway, cy + (oy - 7) * zoom);
+      ctx.stroke();
+      ctx.fillStyle = '#5c3c22';
+      ctx.beginPath();
+      ctx.ellipse(cx + ox * zoom + sway, cy + (oy - 6) * zoom, 1.1 * zoom, 2.2 * zoom, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  if (tile.terrain === 'retaining_wall') {
+    ctx.strokeStyle = 'rgba(245, 238, 222, 0.35)';
+    ctx.lineWidth = Math.max(1, 1.4 * zoom);
+    ctx.beginPath();
+    ctx.moveTo(pW.sx, pW.sy);
+    ctx.lineTo(pN.sx, pN.sy);
+    ctx.lineTo(pE.sx, pE.sy);
+    ctx.stroke();
+  }
+
   if (tile.terrain === 'path') {
     const isPathConn = (dx: number, dy: number) => {
       const nb = getTile(state, tile.x + dx, tile.y + dy);
@@ -843,6 +869,7 @@ function drawIsoBridge(
 
   const isStone = tile.prop === 'bridge';
   const isRope = tile.prop === 'bridge_rope';
+  const isCovered = tile.prop === 'bridge_covered';
   const deckCol = isStone ? '#cfc2a8' : isRope ? '#a47742' : '#b9874f';
   const sideCol = isStone ? '#8b806e' : '#6b4524';
   const railCol = isStone ? '#dfd3ba' : '#d8b27b';
@@ -948,6 +975,38 @@ function drawIsoBridge(
     }
     ctx.stroke();
   }
+  if (isCovered) {
+    const wallTopZ = elev + 0.56;
+    const ridgeZ = elev + 0.84;
+    for (const side of [0, 1]) {
+      const a = alongX ? pt(x0 + 0.04, side ? y1 - 0.03 : y0 + 0.03, elev + 0.03) : pt(side ? x1 - 0.03 : x0 + 0.03, y0 + 0.04, elev + 0.03);
+      const b = alongX ? pt(x1 - 0.04, side ? y1 - 0.03 : y0 + 0.03, elev + 0.03) : pt(side ? x1 - 0.03 : x0 + 0.03, y1 - 0.04, elev + 0.03);
+      const c = alongX ? pt(x1 - 0.04, side ? y1 - 0.03 : y0 + 0.03, wallTopZ) : pt(side ? x1 - 0.03 : x0 + 0.03, y1 - 0.04, wallTopZ);
+      const d = alongX ? pt(x0 + 0.04, side ? y1 - 0.03 : y0 + 0.03, wallTopZ) : pt(side ? x1 - 0.03 : x0 + 0.03, y0 + 0.04, wallTopZ);
+      ctx.fillStyle = side ? '#b3382e' : '#852820';
+      ctx.beginPath();
+      ctx.moveTo(a.sx, a.sy);
+      ctx.lineTo(b.sx, b.sy);
+      ctx.lineTo(c.sx, c.sy);
+      ctx.lineTo(d.sx, d.sy);
+      ctx.closePath();
+      ctx.fill();
+    }
+    const rRidge0 = alongX ? pt(x0, cy, ridgeZ) : pt(cx, y0, ridgeZ);
+    const rRidge1 = alongX ? pt(x1, cy, ridgeZ) : pt(cx, y1, ridgeZ);
+    for (const [side, col] of [[0, '#544339'], [1, '#6b564a']] as const) {
+      const e0 = alongX ? pt(x0, side ? y1 + 0.03 : y0 - 0.03, wallTopZ - 0.03) : pt(side ? x1 + 0.03 : x0 - 0.03, y0, wallTopZ - 0.03);
+      const e1 = alongX ? pt(x1, side ? y1 + 0.03 : y0 - 0.03, wallTopZ - 0.03) : pt(side ? x1 + 0.03 : x0 - 0.03, y1, wallTopZ - 0.03);
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(e0.sx, e0.sy);
+      ctx.lineTo(e1.sx, e1.sy);
+      ctx.lineTo(rRidge1.sx, rRidge1.sy);
+      ctx.lineTo(rRidge0.sx, rRidge0.sy);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
   ctx.restore();
 }
 
@@ -1015,10 +1074,39 @@ function drawProp(
     ctx.translate(sx, sy + 1.5 * zoom);
     ctx.transform(1, 0, sway, 1, 0, 0);
     ctx.drawImage(sp, -dw / 2, -anchorY, dw, dh);
+  } else if (prop === 'sailboat') {
+    const bob = Math.sin(timeSec * 1.9 + swayPhase) * 1.8 * zoom;
+    const tilt = Math.sin(timeSec * 1.3 + swayPhase) * 0.025;
+    ctx.translate(sx, sy + 1.5 * zoom + bob);
+    ctx.rotate(tilt);
+    ctx.drawImage(sp, -dw / 2, -anchorY, dw, dh);
   } else {
     ctx.drawImage(sp, sx - dw / 2, sy + 1.5 * zoom - anchorY, dw, dh);
   }
   ctx.restore();
+
+  if (prop === 'lantern') {
+    const ly = sy + 1.5 * zoom - 61 * scale;
+    const pulse = 0.24 + Math.sin(timeSec * 3.1 + swayPhase) * 0.05;
+    const halo = ctx.createRadialGradient(sx, ly, 1 * zoom, sx, ly, 14 * zoom);
+    halo.addColorStop(0, `rgba(255, 232, 130, ${pulse + 0.25})`);
+    halo.addColorStop(1, 'rgba(255, 220, 100, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(sx, ly, 14 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (prop === 'fountain') {
+    const fy = sy + 1.5 * zoom - 38 * scale;
+    for (let i = 0; i < 4; i++) {
+      const a = timeSec * 4 + i * 1.6;
+      const sxp = sx + Math.cos(a) * 8 * scale;
+      const syp = fy + Math.sin(a * 1.5) * 6 * scale;
+      ctx.fillStyle = 'rgba(235, 252, 255, 0.78)';
+      ctx.beginPath();
+      ctx.arc(sxp, syp, 1.4 * zoom, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
 
   if (prop === 'windmill') {
     const hubY = sy + 1.5 * zoom - 96 * scale;
@@ -1137,6 +1225,11 @@ function drawBuilding(
     const lv = b.level || 1;
     const roofHeights: Record<BuildingType, number> = {
       snackbar: 82,
+      halfway_house: 84,
+      practice_green: 60,
+      tennis_court: 52,
+      pool_spa: 78,
+      helipad: 68,
       driving_range: 78,
       cart_garage: 86,
       country_home: 92,
@@ -1869,6 +1962,56 @@ function drawStaff(
       }
       ctx.globalAlpha = 1;
     }
+  } else if (s.role === 'caddy') {
+    const gy = -bob;
+    const drawLeg = (hx: number, fx: number, dark: boolean) => {
+      ctx.strokeStyle = dark ? '#bfb69b' : '#ded6be';
+      ctx.lineWidth = 2.6 * zoom;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(hx, gy - 9 * zoom);
+      ctx.lineTo((hx + fx) * 0.5 + 0.5 * zoom, gy - 4.4 * zoom);
+      ctx.lineTo(fx, gy - 1 * zoom);
+      ctx.stroke();
+      ctx.fillStyle = '#2b332d';
+      ctx.beginPath();
+      ctx.ellipse(fx + 0.8 * zoom, gy - 0.5 * zoom, 2.2 * zoom, 1.1 * zoom, 0, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    drawLeg(-1.6 * zoom, -1.6 * zoom - stride * 0.65, true);
+    drawLeg(1.6 * zoom, 1.6 * zoom + stride * 0.65, false);
+
+    ctx.fillStyle = '#f2efe4';
+    ctx.beginPath();
+    ctx.roundRect(-4.2 * zoom, gy - 17.5 * zoom, 8.4 * zoom, 8.8 * zoom, 2.5 * zoom);
+    ctx.fill();
+    ctx.fillStyle = '#246b3e';
+    ctx.fillRect(-3.6 * zoom, gy - 16 * zoom, 7.2 * zoom, 5.2 * zoom);
+
+    ctx.strokeStyle = '#7d4b24';
+    ctx.lineWidth = 3.4 * zoom;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-4.8 * zoom, gy - 9 * zoom);
+    ctx.lineTo(-1.8 * zoom, gy - 20.5 * zoom);
+    ctx.stroke();
+    ctx.strokeStyle = '#d4dde0';
+    ctx.lineWidth = 1.2 * zoom;
+    ctx.beginPath();
+    ctx.moveTo(-1.8 * zoom, gy - 20.5 * zoom);
+    ctx.lineTo(-0.5 * zoom, gy - 23.2 * zoom);
+    ctx.moveTo(-2.4 * zoom, gy - 20.5 * zoom);
+    ctx.lineTo(-3.2 * zoom, gy - 23.5 * zoom);
+    ctx.stroke();
+
+    ctx.fillStyle = '#f5cfa8';
+    ctx.beginPath();
+    ctx.arc(0.4 * zoom, gy - 20.8 * zoom, 3.3 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#246b3e';
+    ctx.beginPath();
+    ctx.arc(0.4 * zoom, gy - 21.6 * zoom, 3.4 * zoom, Math.PI, 0);
+    ctx.fill();
   } else {
     const gy = -bob;
     const drawLeg = (hx: number, fx: number, dark: boolean) => {

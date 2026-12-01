@@ -34,6 +34,7 @@ export const SVG_ICONS: Record<string, string> = {
   groundskeeper: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 4L9 15"/><path d="M4 20l3-3 3 3-3 3-3-3z"/><path d="M4 13l7 7M4 13l2 2M7 16l2 2M10 19l2 2"/></svg>',
   drink: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5h10l-1 13H7L6 5z"/><path d="M9 2l5 6M15 5l2-3"/><path d="M7 18h8"/></svg>',
   marshal: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h8a6 6 0 110 12H3V9z"/><circle cx="7.5" cy="15" r="2.2"/><path d="M11 9V6h6"/></svg>',
+  caddy: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7h7l2 13H6L8 7z"/><path d="M9 7l1-4M12 7l1-4M14 7l2-3"/><path d="M7 11h9M16 14h2"/></svg>',
   undo: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7L4 12l5 5"/><path d="M4 12h10a5 5 0 010 10h-2"/></svg>',
   redo: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 7l5 5-5 5"/><path d="M20 12H10a5 5 0 000 10h2"/></svg>',
   download: '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10m-4-4l4 4 4-4"/><path d="M5 19h14"/></svg>',
@@ -71,6 +72,14 @@ export function liePreviewSvg(terrain: string): string {
       ? '#5da843'
       : terrain === 'deep_rough'
       ? '#2b5927'
+      : terrain === 'fescue'
+      ? '#7f8f46'
+      : terrain === 'pine_straw'
+      ? '#9c7348'
+      : terrain === 'marsh'
+      ? '#3c6e58'
+      : terrain === 'retaining_wall'
+      ? '#9a9488'
       : '#3e7834';
   const detail =
     terrain === 'sand'

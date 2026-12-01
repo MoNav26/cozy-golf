@@ -24,7 +24,13 @@ export interface ToolActionResult {
 }
 
 export function getStaffRoleLabel(role: StaffRole): string {
-  return role === 'drinkcart' ? 'Drink Cart' : role === 'marshal' ? 'Course Marshal' : 'Groundskeeper';
+  return role === 'drinkcart'
+    ? 'Drink Cart'
+    : role === 'marshal'
+    ? 'Course Marshal'
+    : role === 'caddy'
+    ? 'Pro Caddy'
+    : 'Groundskeeper';
 }
 
 export function moveBuilding(
@@ -340,6 +346,62 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
     }
   }
 
+  if (tool === 'hole_move_pin') {
+    if (tile.terrain !== 'green' || !tile.holeId) {
+      audioEngine.playSfx('ui_wrong', state.settings);
+      return { changed: false, message: 'Click on an existing Putting Green tile to relocate its Pin.' };
+    }
+    const hole = state.holes.find((h) => String(h.id) === String(tile.holeId));
+    if (!hole) return { changed: false, message: 'Could not find hole for this green.' };
+    hole.flagX = tx + 0.5;
+    hole.flagY = ty + 0.5;
+    recalculateAllHoles(state);
+    audioEngine.playSfx('place_green', state.settings);
+    return { changed: true, message: `Relocated Hole #${hole.number} Pin to (${tx}, ${ty}).` };
+  }
+
+  if (tool === 'hole_pro_tee') {
+    if (tile.buildingId || tile.terrain === 'water' || tile.terrain === 'green') {
+      audioEngine.playSfx('ui_wrong', state.settings);
+      return { changed: false, message: 'Place Championship Tee on clear land away from water & greens.' };
+    }
+    if (state.holes.length === 0) {
+      audioEngine.playSfx('ui_wrong', state.settings);
+      return { changed: false, message: 'Create a hole first before adding a Back Tee!' };
+    }
+    let nearest = state.holes[0];
+    let bestD = Infinity;
+    for (const h of state.holes) {
+      const d = Math.hypot(h.teeX - tx, h.teeY - ty);
+      if (d < bestD) {
+        bestD = d;
+        nearest = h;
+      }
+    }
+    if (bestD > 14) {
+      audioEngine.playSfx('ui_wrong', state.settings);
+      return { changed: false, message: `Click within 14 tiles of an existing Tee (nearest is Hole #${nearest.number}).` };
+    }
+    const cost = 180;
+    if (state.economy.cash < cost) {
+      audioEngine.playSfx('ui_wrong', state.settings);
+      return { changed: false, message: `Need $${cost} to build Championship Back Tee.` };
+    }
+    state.economy.cash -= cost;
+    tile.terrain = 'tee';
+    tile.holeId = nearest.id;
+    tile.wear = 0;
+    refundAndClearProp(state, tile);
+    nearest.teeX = tx;
+    nearest.teeY = ty;
+    recalculateAllHoles(state);
+    audioEngine.playSfx('place_green', state.settings);
+    return {
+      changed: true,
+      message: `Extended Hole #${nearest.number} Back Tee — now Par ${nearest.ratings.par}, ${nearest.ratings.yards} yds!`,
+    };
+  }
+
   if (tool === 'hole_delete') {
     if (tile.holeId) {
       deleteHoleById(state, tile.holeId);
@@ -571,8 +633,8 @@ export function lowerTerrainBrush(state: GameState, tx: number, ty: number): { c
 }
 
 export function hireStaff(state: GameState, role: StaffRole): { ok: boolean; message: string } {
-  const hireCost = role === 'groundskeeper' ? 400 : role === 'drinkcart' ? 600 : 500;
-  const wage = role === 'groundskeeper' ? 75 : role === 'drinkcart' ? 95 : 85;
+  const hireCost = role === 'groundskeeper' ? 400 : role === 'drinkcart' ? 600 : role === 'caddy' ? 550 : 500;
+  const wage = role === 'groundskeeper' ? 75 : role === 'drinkcart' ? 95 : role === 'caddy' ? 90 : 85;
   if (state.economy.cash < hireCost) {
     audioEngine.playSfx('ui_wrong', state.settings);
     return { ok: false, message: `Need $${hireCost} hiring bonus.` };
@@ -581,6 +643,7 @@ export function hireStaff(state: GameState, role: StaffRole): { ok: boolean; mes
     groundskeeper: ['Carl Turfman', 'Mower Mike', 'Gail Greens', 'Sod Sam'],
     drinkcart: ['Bev Wheels', 'Sunny Sipper', 'Toby Tonic', 'Mina Mixer'],
     marshal: ['Sheriff Pace', 'Ranger Rick', 'Diane Tee', 'Major Par'],
+    caddy: ['Caddy Carl', 'Loopy Lou', 'Bagman Ben', 'Ace Annie'],
   };
   const pool = names[role];
   const name = pool[state.staff.length % pool.length];
@@ -602,12 +665,12 @@ export function hireStaff(state: GameState, role: StaffRole): { ok: boolean; mes
     animPhase: 0,
   });
   audioEngine.playSfx('cash', state.settings);
-  addNews(state, `Hired ${name} (${role}) — $${wage}/day.`, 'info');
+  addNews(state, `Hired ${name} (${getStaffRoleLabel(role)}) — $${wage}/day.`, 'info');
   return { ok: true, message: `Hired ${name}!` };
 }
 
 export function getStaffUpgradeCost(role: StaffRole, currentLevel: number): number {
-  const base = role === 'drinkcart' ? 450 : role === 'marshal' ? 380 : 320;
+  const base = role === 'drinkcart' ? 450 : role === 'caddy' ? 400 : role === 'marshal' ? 380 : 320;
   return Math.round(base * Math.max(1, currentLevel));
 }
 

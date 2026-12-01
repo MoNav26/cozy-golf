@@ -206,17 +206,23 @@ interface ToolItem {
 const TOOL_CATALOG: ToolItem[] = [
   { id: 'terrain_fairway', cat: 'terrain', label: 'Fairway', cost: `$${TERRAIN_INFO.fairway.cost}`, desc: 'Mowed fairway turf — clean lie (100%) and smooth roll.' },
   { id: 'terrain_rough', cat: 'terrain', label: 'Rough', cost: `$${TERRAIN_INFO.rough.cost}`, desc: 'Standard grass rough — slight 82% lie penalty.' },
-  { id: 'terrain_deep_rough', cat: 'terrain', label: 'Deep Rough', cost: `$${TERRAIN_INFO.deep_rough.cost}`, desc: 'Thick fescue rough — 65% lie penalty & raises hole difficulty.' },
+  { id: 'terrain_deep_rough', cat: 'terrain', label: 'Deep Rough', cost: `$${TERRAIN_INFO.deep_rough.cost}`, desc: 'Thick tall rough — 65% lie penalty & raises hole difficulty.' },
+  { id: 'terrain_fescue', cat: 'terrain', label: 'Fescue', cost: `$${TERRAIN_INFO.fescue.cost}`, desc: 'Golden windswept links fescue — harsh 56% lie & deep hazard.' },
+  { id: 'terrain_pine_straw', cat: 'terrain', label: 'Pine Straw', cost: `$${TERRAIN_INFO.pine_straw.cost}`, desc: 'Packed pine-needle floor — fast roll (86%) with 78% lie.' },
   { id: 'terrain_sand', cat: 'terrain', label: 'Bunker', cost: `$${TERRAIN_INFO.sand.cost}`, desc: 'Auto-connecting sand trap — boosts Difficulty & Imaginativeness.' },
   { id: 'terrain_water', cat: 'terrain', label: 'Water', cost: `$${TERRAIN_INFO.water.cost}`, desc: 'Scenic pond/lake — +3.5 Beauty & +1 penalty hazard.' },
-  { id: 'terrain_path', cat: 'terrain', label: 'Cart Path', cost: `$${TERRAIN_INFO.path.cost}`, desc: 'Curved stone path — speeds up golfer walking by +45%.' },
+  { id: 'terrain_marsh', cat: 'terrain', label: 'Marsh', cost: `$${TERRAIN_INFO.marsh.cost}`, desc: 'Reedy marsh edge — walkable wetland with steep 38% recovery.' },
+  { id: 'terrain_path', cat: 'terrain', label: 'Cart Path', cost: `$${TERRAIN_INFO.path.cost}`, desc: 'Curved stone path — +45% walking speed (keeps trees intact!).' },
   { id: 'terrain_flower', cat: 'terrain', label: 'Flowers', cost: `$${TERRAIN_INFO.flower.cost}`, desc: 'Botanical garden bed — huge +5.5 Beauty rating boost!' },
   { id: 'terrain_rock', cat: 'terrain', label: 'Rocks', cost: `$${TERRAIN_INFO.rock.cost}`, desc: 'Natural rock outcrop — +2.2 Beauty & tough recovery lie.' },
+  { id: 'terrain_retaining_wall', cat: 'terrain', label: 'Retain Wall', cost: `$${TERRAIN_INFO.retaining_wall.cost}`, desc: 'Carved ashlar stone retaining wall (+3.0 Beauty).' },
   { id: 'hole_tee', cat: 'holes', label: 'Classic Hole', cost: '$450', desc: 'Classic Straight Hole — click Tee, then click Green & Flag (4+ tiles away).' },
   { id: 'hole_dogleg_l', cat: 'holes', label: 'Dogleg L', cost: '$650', desc: 'Dogleg Left — auto-routes a curving left fairway with corner bunker & trees!' },
   { id: 'hole_dogleg_r', cat: 'holes', label: 'Dogleg R', cost: '$650', desc: 'Dogleg Right — auto-routes a curving right fairway with corner bunker & trees!' },
   { id: 'hole_island', cat: 'holes', label: 'Island Green', cost: '$850', desc: 'Signature Island Green — surrounds the green with a lake & Stone Bridge!' },
   { id: 'hole_split', cat: 'holes', label: 'Split Fairway', cost: '$650', desc: 'Risk/Reward Split Fairway — two routes divided by a central hazard!' },
+  { id: 'hole_move_pin', cat: 'holes', label: 'Move Pin', cost: 'Free', desc: 'Move Flagstick — click any tile on an existing green to set cup location!' },
+  { id: 'hole_pro_tee', cat: 'holes', label: 'Back Tee', cost: '$180', desc: 'Championship Back Tee — click behind any hole tee to extend yards & par!' },
   { id: 'hole_delete', cat: 'holes', label: 'Remove Hole', cost: 'Free', desc: 'Click a Tee or Green to remove that hole.' },
   { id: 'sculpt_raise', cat: 'sculpt', label: 'Raise Hill', cost: '$35', desc: 'Elevates smooth hillside terrain (+1 level) for dramatic shots.' },
   { id: 'sculpt_lower', cat: 'sculpt', label: 'Lower Land', cost: '$35', desc: 'Carves valleys & basins (-1 level).' },
@@ -225,24 +231,45 @@ const TOOL_CATALOG: ToolItem[] = [
   { id: 'prop_tree_maple', cat: 'scenery', label: 'Maple', cost: `$${PROP_INFO.tree_maple.cost}`, desc: 'Lush broadleaf maple (+3.5 Beauty).' },
   { id: 'prop_tree_maple_red', cat: 'scenery', label: 'Red Maple', cost: `$${PROP_INFO.tree_maple_red.cost}`, desc: 'Vibrant autumn maple (+4.5 Beauty).' },
   { id: 'prop_tree_pine', cat: 'scenery', label: 'Tall Pine', cost: `$${PROP_INFO.tree_pine.cost}`, desc: 'Tall evergreen pine (+3.8 Beauty).' },
+  { id: 'prop_tree_scots', cat: 'scenery', label: 'Scots Pine', cost: `$${PROP_INFO.tree_scots.cost}`, desc: 'Windswept coastal Scots pine (+4.0 Beauty).' },
+  { id: 'prop_tree_cypress', cat: 'scenery', label: 'Cypress', cost: `$${PROP_INFO.tree_cypress.cost}`, desc: 'Slender coastal cypress (+4.8 Beauty).' },
+  { id: 'prop_tree_willow', cat: 'scenery', label: 'Willow', cost: `$${PROP_INFO.tree_willow.cost}`, desc: 'Graceful weeping willow (+5.0 Beauty).' },
   { id: 'prop_tree_palm', cat: 'scenery', label: 'Palm', cost: `$${PROP_INFO.tree_palm.cost}`, desc: 'Swaying tropical palm (+4.2 Beauty).' },
+  { id: 'prop_tree_joshua', cat: 'scenery', label: 'Joshua Tree', cost: `$${PROP_INFO.tree_joshua.cost}`, desc: 'Sculptural Mojave Joshua tree (+4.0 Beauty).' },
   { id: 'prop_tree_cactus', cat: 'scenery', label: 'Cactus', cost: `$${PROP_INFO.tree_cactus.cost}`, desc: 'Desert saguaro cactus (+3.6 Beauty).' },
+  { id: 'prop_shrub', cat: 'scenery', label: 'Shrub', cost: `$${PROP_INFO.shrub.cost}`, desc: 'Flowering topiary hedge shrub (+2.2 Beauty).' },
+  { id: 'prop_stone_wall', cat: 'scenery', label: 'Stone Wall', cost: `$${PROP_INFO.stone_wall.cost}`, desc: 'Classic dry-stone border wall (+2.5 Beauty).' },
+  { id: 'prop_bench', cat: 'scenery', label: 'Bench', cost: `$${PROP_INFO.bench.cost}`, desc: 'Course-side rest bench (+2.0 Beauty).' },
+  { id: 'prop_lantern', cat: 'scenery', label: 'Lantern', cost: `$${PROP_INFO.lantern.cost}`, desc: 'Wrought-iron lantern post with warm glow (+3.2 Beauty).' },
+  { id: 'prop_yardage_marker', cat: 'scenery', label: '150y Post', cost: `$${PROP_INFO.yardage_marker.cost}`, desc: 'Fairway yardage marker post & distance stone (+1.5 Beauty).' },
+  { id: 'prop_ob_stake', cat: 'scenery', label: 'OB Stake', cost: `$${PROP_INFO.ob_stake.cost}`, desc: 'Out-of-Bounds marker — balls stopping here trigger a +1 OB penalty!' },
   { id: 'prop_bridge', cat: 'scenery', label: 'Stone Bridge', cost: `$${PROP_INFO.bridge.cost}`, desc: 'Auto-created where a path crosses water. Manual placement also works on water.' },
   { id: 'prop_bridge_wood', cat: 'scenery', label: 'Wooden Bridge', cost: `$${PROP_INFO.bridge_wood.cost}`, desc: 'Warm timber bridge for water crossings.' },
   { id: 'prop_bridge_rope', cat: 'scenery', label: 'Rope Bridge', cost: `$${PROP_INFO.bridge_rope.cost}`, desc: 'Simple rope-and-plank bridge for water crossings.' },
-  { id: 'prop_bench', cat: 'scenery', label: 'Bench', cost: `$${PROP_INFO.bench.cost}`, desc: 'Course-side rest bench (+2.0 Beauty).' },
+  { id: 'prop_bridge_covered', cat: 'scenery', label: 'Covered Bridge', cost: `$${PROP_INFO.bridge_covered.cost}`, desc: 'Classic covered wooden bridge across water (+6.2 Beauty!).' },
+  { id: 'prop_sailboat', cat: 'scenery', label: 'Sailboat', cost: `$${PROP_INFO.sailboat.cost}`, desc: 'Bobbing resort sailboat on water tiles (+6.5 Beauty).' },
+  { id: 'prop_fountain', cat: 'scenery', label: 'Fountain', cost: `$${PROP_INFO.fountain.cost}`, desc: 'Animated tiered marble courtyard fountain (+8.5 Beauty).' },
+  { id: 'prop_statue', cat: 'scenery', label: 'Statue', cost: `$${PROP_INFO.statue.cost}`, desc: 'Bronze golfer monument on marble plinth (+7.5 Beauty).' },
+  { id: 'prop_gazebo', cat: 'scenery', label: 'Gazebo', cost: `$${PROP_INFO.gazebo.cost}`, desc: 'Octagonal garden pavilion (+9.0 Beauty landmark).' },
+  { id: 'prop_grandstand', cat: 'scenery', label: 'Bleachers', cost: `$${PROP_INFO.grandstand.cost}`, desc: 'Tournament spectator grandstand — huge hole rating & prestige boost!' },
+  { id: 'prop_ruins', cat: 'scenery', label: 'Ruins', cost: `$${PROP_INFO.ruins.cost}`, desc: 'Moss-covered ancient stone ruins (+12.5 Beauty landmark).' },
   { id: 'prop_windmill', cat: 'scenery', label: 'Windmill', cost: `$${PROP_INFO.windmill.cost}`, desc: 'Animated classic Windmill landmark (+14 Beauty!).' },
   { id: 'prop_lighthouse', cat: 'scenery', label: 'Lighthouse', cost: `$${PROP_INFO.lighthouse.cost}`, desc: 'Coastal Lighthouse with beacon (+18 Beauty!).' },
   { id: 'prop_pagoda', cat: 'scenery', label: 'Pagoda', cost: `$${PROP_INFO.pagoda.cost}`, desc: 'Zen Pagoda landmark (+16 Beauty!).' },
   { id: 'prop_barn', cat: 'scenery', label: 'Barn', cost: `$${PROP_INFO.barn.cost}`, desc: 'Heritage Barn landmark (+11 Beauty!).' },
   { id: 'bldg_snackbar', cat: 'buildings', label: 'Snack Bar', cost: `$${BUILDING_INFO.snackbar.cost}`, desc: BUILDING_INFO.snackbar.description },
+  { id: 'bldg_halfway_house', cat: 'buildings', label: 'Halfway', cost: `$${BUILDING_INFO.halfway_house.cost}`, desc: BUILDING_INFO.halfway_house.description },
+  { id: 'bldg_practice_green', cat: 'buildings', label: 'Putts Green', cost: `$${BUILDING_INFO.practice_green.cost}`, desc: BUILDING_INFO.practice_green.description },
   { id: 'bldg_proshop', cat: 'buildings', label: 'Pro Shop', cost: `$${BUILDING_INFO.proshop.cost}`, desc: BUILDING_INFO.proshop.description },
   { id: 'bldg_cart_garage', cat: 'buildings', label: 'Cart Barn', cost: `$${BUILDING_INFO.cart_garage.cost}`, desc: BUILDING_INFO.cart_garage.description },
   { id: 'bldg_driving_range', cat: 'buildings', label: 'Range', cost: `$${BUILDING_INFO.driving_range.cost}`, desc: BUILDING_INFO.driving_range.description },
+  { id: 'bldg_tennis_court', cat: 'buildings', label: 'Tennis', cost: `$${BUILDING_INFO.tennis_court.cost}`, desc: BUILDING_INFO.tennis_court.description },
   { id: 'bldg_country_home', cat: 'buildings', label: 'Villa', cost: `$${BUILDING_INFO.country_home.cost}`, desc: BUILDING_INFO.country_home.description },
+  { id: 'bldg_pool_spa', cat: 'buildings', label: 'Pool & Spa', cost: `$${BUILDING_INFO.pool_spa.cost}`, desc: BUILDING_INFO.pool_spa.description },
   { id: 'bldg_marina', cat: 'buildings', label: 'Marina', cost: `$${BUILDING_INFO.marina.cost}`, desc: BUILDING_INFO.marina.description },
   { id: 'bldg_clubhouse', cat: 'buildings', label: 'Clubhouse', cost: `$${BUILDING_INFO.clubhouse.cost}`, desc: BUILDING_INFO.clubhouse.description },
   { id: 'bldg_hotel', cat: 'buildings', label: 'Hotel', cost: `$${BUILDING_INFO.hotel.cost}`, desc: BUILDING_INFO.hotel.description },
+  { id: 'bldg_helipad', cat: 'buildings', label: 'Helipad', cost: `$${BUILDING_INFO.helipad.cost}`, desc: BUILDING_INFO.helipad.description },
   { id: 'bldg_castle', cat: 'buildings', label: 'Manor', cost: `$${BUILDING_INFO.castle.cost}`, desc: BUILDING_INFO.castle.description },
   { id: 'bldg_casino', cat: 'buildings', label: 'Casino', cost: `$${BUILDING_INFO.casino.cost}`, desc: BUILDING_INFO.casino.description },
 ];
@@ -806,7 +833,7 @@ function styleLabel(style?: number): string {
 }
 
 function staffIconKey(role: StaffRole): string {
-  return role === 'drinkcart' ? 'drink' : role === 'marshal' ? 'marshal' : 'groundskeeper';
+  return role === 'drinkcart' ? 'drink' : role === 'marshal' ? 'marshal' : role === 'caddy' ? 'caddy' : 'groundskeeper';
 }
 
 function renderLevelPips(cur: number, max: number): string {
@@ -865,19 +892,27 @@ function renderSelectionCard(): string {
   }
 
   if (s) {
-    const rev = s.role === 'drinkcart' ? Math.round(14 * (1 + ((s.level || 1) - 1) * 0.25)) : 0;
     const lv = s.level || 1;
+    const rev =
+      s.role === 'drinkcart'
+        ? Math.round(14 * (1 + (lv - 1) * 0.25))
+        : s.role === 'caddy'
+        ? Math.round(18 * (1 + (lv - 1) * 0.25))
+        : 0;
     const desc =
       s.role === 'groundskeeper'
         ? 'Maintains turf wear in a 5-tile radius.'
         : s.role === 'drinkcart'
         ? 'Serves hungry/tired golfers; +10 mood.'
+        : s.role === 'caddy'
+        ? 'Reads greens & carries bags; boosts skill, mood & tips.'
         : 'Calms nearby golfers; improves pace & mood.';
     const hasZone = typeof s.patrolX === 'number' && typeof s.patrolY === 'number';
+    const curRad = s.patrolRadius ?? 7;
     return `<div class="selection-card" data-selection="staff" role="dialog" aria-label="${escapeHtml(s.name)} details">
     <div class="selection-head">
       ${SVG_ICONS[staffIconKey(s.role)]}
-      <div class="selection-title"><strong>${escapeHtml(s.name)}${renderLevelPips(lv, 5)}</strong><span>${getStaffRoleLabel(s.role)} • Level ${lv} • ${hasZone ? 'Patrol Area' : 'Free Roam'}</span></div>
+      <div class="selection-title"><strong>${escapeHtml(s.name)}${renderLevelPips(lv, 5)}</strong><span>${getStaffRoleLabel(s.role)} • Level ${lv} • ${hasZone ? `Area r=${curRad}` : 'Free Roam'}</span></div>
       <button class="btn sq-btn-xs" data-action="close-selection" title="Close selection">${SVG_ICONS.close}</button>
     </div>
     <div class="selection-desc">${desc}</div>
@@ -885,7 +920,7 @@ function renderSelectionCard(): string {
       <div><span>Income</span><strong>${rev ? `+$${rev} / service` : 'None'}</strong></div>
       <div><span>Wage</span><strong class="stat-cost">-$${s.wage.toLocaleString()}/day</strong></div>
       <div><span>Level</span><strong>${lv} / 5</strong></div>
-      <div><span>Mode</span><strong>${hasZone ? `Area (${Math.round(s.patrolX!)},${Math.round(s.patrolY!)})` : 'Free Roam'}</strong></div>
+      <div><span>Mode</span><strong>${hasZone ? `Area r=${curRad}` : 'Free Roam'}</strong></div>
     </div>
     <div class="selection-history">
       <button class="btn dock-history-btn" data-action="undo" ${undoDisabled}>${SVG_ICONS.undo} Undo</button>
@@ -895,6 +930,16 @@ function renderSelectionCard(): string {
       ${lv < 5 ? `<button class="btn btn-primary" data-action="upgrade-staff" data-val="${escapeHtml(s.id)}">${SVG_ICONS.staff} Upgrade · $${getStaffUpgradeCost(s.role, lv).toLocaleString()}</button>` : '<span class="selection-max">MAX LEVEL</span>'}
       <button class="btn ${state.assigningStaffZoneId === s.id ? 'btn-gold' : ''}" data-action="assign-staff-zone" data-val="${escapeHtml(s.id)}">⌖ Set Area</button>
       <button class="btn" data-action="clear-staff-zone" data-val="${escapeHtml(s.id)}" ${hasZone ? '' : 'disabled'}>🌐 Free Roam</button>
+      ${
+        hasZone
+          ? `<div class="seg-group" title="Patrol Area Radius">${[5, 7, 10]
+              .map(
+                (r) =>
+                  `<button class="seg-btn sq-seg ${curRad === r ? 'active' : ''}" data-action="set-staff-radius" data-val="${escapeHtml(s.id)}:${r}" title="Radius ${r} tiles">${r === 5 ? 'S' : r === 7 ? 'M' : 'L'}</button>`
+              )
+              .join('')}</div>`
+          : ''
+      }
       <button class="btn btn-danger" data-action="fire" data-val="${escapeHtml(s.id)}">${SVG_ICONS.fire} Fire</button>
       <button class="btn" data-action="close-selection">${SVG_ICONS.close} Done</button>
     </div>
@@ -1178,6 +1223,9 @@ function renderHud(): void {
             </button>
             <button class="tool-btn sq-tile ${state.economy.cash < 500 ? 'unaffordable' : ''}" data-action="hire" data-val="marshal" title="Hire Course Marshal ($500 • $85/d)">
               <span class="tool-emoji">${SVG_ICONS.marshal}</span><span class="t-name">Marshal</span><span class="t-cost">$500</span>
+            </button>
+            <button class="tool-btn sq-tile ${state.economy.cash < 550 ? 'unaffordable' : ''}" data-action="hire" data-val="caddy" title="Hire Pro Caddy ($550 • $90/d)">
+              <span class="tool-emoji">${SVG_ICONS.caddy}</span><span class="t-name">Pro Caddy</span><span class="t-cost">$550</span>
             </button>
             <div style="display:flex;align-items:center;padding:0 8px;font-size:11px;color:var(--text-muted)">
               Staff: <strong id="staff-count-inline" style="color:#fff;margin-left:4px">${state.staff.length}</strong>
@@ -1838,7 +1886,7 @@ function renderModal(): void {
     const allStaffBatch = calcBatchStaff(state.staff);
     const allBldgBatch = calcBatchBuildings(state.buildings);
 
-    const staffRoles: StaffRole[] = ['groundskeeper', 'drinkcart', 'marshal'];
+    const staffRoles: StaffRole[] = ['groundskeeper', 'drinkcart', 'marshal', 'caddy'];
     const staffGroupsHtml = staffRoles
       .map((role) => {
         const members = state.staff.filter((s) => s.role === role);
@@ -1870,7 +1918,13 @@ function renderModal(): void {
                       const isOpen = expandedStaffIds.has(s.id);
                       const cost = lv < 5 ? getStaffUpgradeCost(s.role, lv) : 0;
                       const canAfford = lv < 5 && state.economy.cash >= cost;
-                      const rev = s.role === 'drinkcart' ? Math.round(14 * (1 + (lv - 1) * 0.25)) : 0;
+                      const rev =
+                        s.role === 'drinkcart'
+                          ? Math.round(14 * (1 + (lv - 1) * 0.25))
+                          : s.role === 'caddy'
+                          ? Math.round(18 * (1 + (lv - 1) * 0.25))
+                          : 0;
+                      const curRad = s.patrolRadius ?? 7;
                       return `
                 <div class="resort-list-row">
                   <div class="resort-row-top">
@@ -1891,10 +1945,19 @@ function renderModal(): void {
                   ${
                     isOpen
                       ? `<div class="resort-row-details">
-                          <span>Wage: <strong style="color:#ffadad">-$${s.wage}/d</strong> • ${rev ? `Sales: <strong style="color:#8effb4">+$${rev}/srv</strong>` : 'Course Support'} • <strong>${typeof s.patrolX === 'number' ? 'Patrol Area' : 'Free Roam'}</strong></span>
-                          <div style="display:flex;gap:5px;flex-wrap:wrap">
+                          <span>Wage: <strong style="color:#ffadad">-$${s.wage}/d</strong> • ${rev ? `Service: <strong style="color:#8effb4">+$${rev}</strong>` : 'Course Support'} • <strong>${typeof s.patrolX === 'number' ? `Area r=${curRad}` : 'Free Roam'}</strong></span>
+                          <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
                             <button class="btn btn-mini" data-action="assign-staff-zone" data-val="${escapeHtml(s.id)}">⌖ Set Area</button>
-                            ${typeof s.patrolX === 'number' ? `<button class="btn btn-mini" data-action="clear-staff-zone" data-val="${escapeHtml(s.id)}">🌐 Free Roam</button>` : ''}
+                            ${
+                              typeof s.patrolX === 'number'
+                                ? `${[5, 7, 10]
+                                    .map(
+                                      (r) =>
+                                        `<button class="btn btn-mini ${curRad === r ? 'btn-gold' : ''}" data-action="set-staff-radius" data-val="${escapeHtml(s.id)}:${r}" title="Set Radius ${r}">${r === 5 ? 'S' : r === 7 ? 'M' : 'L'}</button>`
+                                    )
+                                    .join('')}<button class="btn btn-mini" data-action="clear-staff-zone" data-val="${escapeHtml(s.id)}">🌐 Free Roam</button>`
+                                : ''
+                            }
                             <button class="btn btn-mini" data-action="focus-staff" data-val="${escapeHtml(s.id)}">Locate</button>
                             <button class="btn btn-danger btn-mini" data-action="fire" data-val="${escapeHtml(s.id)}">Fire</button>
                           </div>
@@ -2037,6 +2100,7 @@ function renderModal(): void {
             <button class="btn" data-action="hire" data-val="groundskeeper">+ Groundskeeper ($400)</button>
             <button class="btn" data-action="hire" data-val="drinkcart">+ Drink Cart ($600)</button>
             <button class="btn" data-action="hire" data-val="marshal">+ Marshal ($500)</button>
+            <button class="btn" data-action="hire" data-val="caddy">+ Pro Caddy ($550)</button>
           </div>
           ${state.staff.length === 0 ? '<div style="font-size:12px;color:var(--text-muted)">No staff hired yet.</div>' : staffGroupsHtml}
 
@@ -2788,6 +2852,21 @@ document.addEventListener('click', (e) => {
       showToast('Patrol area assignment cancelled.');
       renderHud();
       break;
+    case 'set-staff-radius': {
+      const [id, radStr] = val.split(':');
+      const r = Number(radStr);
+      const s = state.staff.find((x) => x.id === id);
+      if (s && (r === 5 || r === 7 || r === 10)) {
+        const snap = captureSnapshot(state);
+        s.patrolRadius = r;
+        pushUndoSnapshot(snap);
+        window.__cozyGolfDirty = true;
+        showToast(`${s.name} patrol radius set to ${r} tiles.`);
+        renderHud();
+        if (modal === 'resort') renderModal();
+      }
+      break;
+    }
     case 'focus-building': {
       const b = state.buildings.find((x) => x.id === val);
       if (b) {

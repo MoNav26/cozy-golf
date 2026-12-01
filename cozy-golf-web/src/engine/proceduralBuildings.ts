@@ -177,7 +177,7 @@ export function renderProceduralBuilding(
   const windowGlass = pal.windowGlass;
   const windowFrame = pal.windowFrame;
 
-  const isSingleTile = type === 'snackbar' || type === 'country_home';
+  const isSingleTile = type === 'snackbar' || type === 'country_home' || type === 'halfway_house';
   const tileScale = isSingleTile ? 56 : 46;
   const heightScale = 48;
   const cx = BLDG_ANCHOR_X;
@@ -854,6 +854,77 @@ export function renderProceduralBuilding(
       addBox(px - 0.05, px + 0.05, 0.65 + 0.02, 0.65 + 0.1, 0, 0.7, { wall: trim, top: tintColor(trim, 15), windows: false });
     }
     addBox(-0.97, 0.97, -0.33, 0.33, 0.01, 0.09, { wall: tintColor(wood, -10), top: tintColor(wood, 22), windows: false });
+  } else if (type === 'halfway_house') {
+    addBox(-0.5, 0.5, -0.4, 0.38, 0, 0.84, { wall: wallMain, doors: true, frontCovered: true, coverHeight: 0.8 });
+    addHipRoof(-0.5, 0.5, -0.4, 0.38, 0.84, 0.42, 0.14, roofMain);
+    addAwning(-0.46, 0.46, 0.38 + 0.02, 0.68, 0.28, pal.awningA, pal.awningB);
+    addBox(-0.42, 0.42, 0.38, 0.62, 0, 0.26, { wall: wood, top: tintColor(wood, 18), windows: false, extra: frontFacing ? 0.1 : 0 });
+    addChimney(-0.26, -0.14, 0.95, 0.1, 0.4);
+    addGardenBed(-0.48, -0.14, 0.62, 0.74);
+    addGardenBed(0.14, 0.48, 0.62, 0.74);
+  } else if (type === 'practice_green') {
+    addBox(-1.15, 1.15, -0.95, 0.95, 0, 0.12, { wall: stone, top: '#63b848', windows: false });
+    addBox(-0.92, 0.92, -0.72, 0.72, 0.12, 0.16, { wall: '#4d9e38', top: '#78d457', windows: false });
+    // Mini sand bunker inset + 3 practice pin flags
+    addPoly([[-0.82, 0.18, 0.17], [-0.42, 0.18, 0.17], [-0.42, 0.55, 0.17], [-0.82, 0.55, 0.17]], '#e6d39c', 0.25, false);
+    for (const [fx, fy] of [[-0.4, -0.35], [0.15, -0.12], [0.55, 0.32]] as const) {
+      addBox(fx - 0.015, fx + 0.015, fy - 0.015, fy + 0.015, 0.16, 0.56, { wall: '#ffffff', top: '#ffffff', windows: false });
+      addPoly([[fx, fy, 0.44], [fx + 0.16, fy, 0.5], [fx, fy, 0.56]], trim, 0.35, false);
+    }
+    // Starter kiosk at back corner
+    addBox(-0.95, -0.45, -0.95, -0.5, 0.12, 0.76, { wall: wallAlt, doors: true });
+    addGableRoof(-0.95, -0.45, -0.95, -0.5, 0.76, 0.28, 'x', 0.08, roofMain);
+    addGardenBed(0.25, 0.95, 0.78, 0.94);
+  } else if (type === 'tennis_court') {
+    // Elevated stone apron + emerald outdoor hardcourt & terracotta center court
+    addBox(-1.16, 1.16, -0.96, 0.96, 0, 0.08, { wall: stone, top: '#2f6e49', windows: false });
+    addPoly([[-0.96, -0.74, 0.09], [0.96, -0.74, 0.09], [0.96, 0.74, 0.09], [-0.96, 0.74, 0.09]], '#b5563c', 0.15, false);
+    // Crisp white court boundary lines + center service line
+    addPoly([[-0.96, -0.74, 0.095], [0.96, -0.74, 0.095], [0.96, -0.7, 0.095], [-0.96, -0.7, 0.095]], '#ffffff', 0.18, false);
+    addPoly([[-0.96, 0.7, 0.095], [0.96, 0.7, 0.095], [0.96, 0.74, 0.095], [-0.96, 0.74, 0.095]], '#ffffff', 0.18, false);
+    addPoly([[-0.45, -0.02, 0.095], [0.45, -0.02, 0.095], [0.45, 0.02, 0.095], [-0.45, 0.02, 0.095]], '#ffffff', 0.18, false);
+    // Center net & umpire stand
+    for (const ny of [-0.76, 0.76]) {
+      addBox(-0.03, 0.03, ny - 0.03, ny + 0.03, 0.08, 0.42, { wall: '#20452e', top: '#f2d16b', windows: false, extra: 0.25 });
+    }
+    addPoly([[-0.01, -0.74, 0.14], [-0.01, 0.74, 0.14], [0.01, 0.74, 0.36], [0.01, -0.74, 0.36]], 'rgba(255, 255, 255, 0.78)', 0.28, false);
+    for (const [fx, fy] of [[-1.12, -0.92], [1.12, -0.92], [-1.12, 0.92], [1.12, 0.92]] as const) {
+      addBox(fx - 0.03, fx + 0.03, fy - 0.03, fy + 0.03, 0.08, 0.56, { wall: '#2d4a3a', top: '#2d4a3a', windows: false });
+    }
+  } else if (type === 'pool_spa') {
+    addBox(-1.14, 1.14, -0.94, 0.94, 0, 0.1, { wall: stone, top: '#e3dac3', windows: false });
+    // Shimmering pool basin + underwater step
+    addPoly([[-0.82, -0.2, 0.105], [0.88, -0.2, 0.105], [0.88, 0.72, 0.105], [-0.82, 0.72, 0.105]], '#28aac7', 0.16, false);
+    addPoly([[-0.74, -0.12, 0.11], [0.8, -0.12, 0.11], [0.8, 0.64, 0.11], [-0.74, 0.64, 0.11]], '#47c9de', 0.18, false);
+    // Spa Cabana & Lounge Chairs
+    addBox(-0.96, 0.28, -0.88, -0.32, 0.1, 0.96, { wall: wallMain, doors: true });
+    addHipRoof(-0.96, 0.28, -0.88, -0.32, 0.96, 0.36, 0.1, roofMain);
+    for (const lx of [0.48, 0.82]) {
+      addBox(lx - 0.11, lx + 0.11, -0.78, -0.44, 0.1, 0.22, { wall: '#f2e8cf', top: pal.awningA, windows: false });
+    }
+    addGardenBed(-0.9, -0.35, 0.76, 0.92);
+    addGardenBed(0.35, 0.9, 0.76, 0.92);
+  } else if (type === 'helipad') {
+    // Raised concrete helipad + yellow hazard border + bold H + VIP chopper
+    addBox(-1.14, 1.14, -0.96, 0.96, 0, 0.14, { wall: '#787d80', top: '#585d61', windows: false });
+    addPoly([[-0.96, -0.8, 0.145], [0.96, -0.8, 0.145], [0.96, 0.8, 0.145], [-0.96, 0.8, 0.145]], '#f2c138', 0.16, false);
+    addPoly([[-0.84, -0.68, 0.15], [0.84, -0.68, 0.15], [0.84, 0.68, 0.15], [-0.84, 0.68, 0.15]], '#4a4f54', 0.18, false);
+    // Painted white H
+    addPoly([[-0.38, -0.42, 0.155], [-0.22, -0.42, 0.155], [-0.22, 0.42, 0.155], [-0.38, 0.42, 0.155]], '#f4f6f7', 0.2, false);
+    addPoly([[0.22, -0.42, 0.155], [0.38, -0.42, 0.155], [0.38, 0.42, 0.155], [0.22, 0.42, 0.155]], '#f4f6f7', 0.2, false);
+    addPoly([[-0.22, -0.08, 0.155], [0.22, -0.08, 0.155], [0.22, 0.08, 0.155], [-0.22, 0.08, 0.155]], '#f4f6f7', 0.2, false);
+    // VIP Charter Helicopter fuselage + cabin glass + tail boom + rotor mast
+    addBox(-0.34, 0.26, -0.22, 0.22, 0.22, 0.64, { wall: '#1f4f38', top: '#2b6e4e', windows: false, extra: 0.35 });
+    addBox(0.18, 0.44, -0.18, 0.18, 0.24, 0.56, { wall: '#89d4eb', top: '#b8ebfa', windows: false, extra: 0.38 });
+    addBox(-0.78, -0.34, -0.06, 0.06, 0.36, 0.46, { wall: '#f2d16b', top: '#ffe48f', windows: false, extra: 0.35 });
+    addBox(-0.08, 0.04, -0.06, 0.06, 0.64, 0.78, { wall: '#282d30', top: '#e6c253', windows: false, extra: 0.45 });
+    addPoly([[-0.72, -0.04, 0.79], [0.72, -0.04, 0.79], [0.72, 0.04, 0.79], [-0.72, 0.04, 0.79]], '#262b2e', 0.52, false);
+    addPoly([[-0.04, -0.72, 0.79], [0.04, -0.72, 0.79], [0.04, 0.72, 0.79], [-0.04, 0.72, 0.79]], '#262b2e', 0.52, false);
+    // Control booth & corner beacon lights
+    addBox(-1.05, -0.72, -0.88, -0.52, 0.14, 0.76, { wall: wallMain, top: trim, windows: true });
+    for (const [lx, ly] of [[-1.06, 0.88], [1.06, 0.88], [1.06, -0.88]] as const) {
+      addBox(lx - 0.04, lx + 0.04, ly - 0.04, ly + 0.04, 0.14, 0.28, { wall: '#f2a238', top: '#ffe57f', windows: false });
+    }
   }
 
   // Upgrade flagpole & gold finial accents for Level 2+ buildings
@@ -861,6 +932,10 @@ export function renderProceduralBuilding(
     clubhouse: { x: 0.48, y: -0.09, z: 2.52 },
     proshop: { x: 0, y: 0, z: 1.5 },
     snackbar: { x: 0, y: 0, z: 1.18 },
+    halfway_house: { x: 0, y: 0, z: 1.26 },
+    practice_green: { x: -0.7, y: -0.72, z: 1.04 },
+    tennis_court: { x: -0.95, y: -0.75, z: 0.56 },
+    pool_spa: { x: -0.34, y: -0.6, z: 1.32 },
     hotel: { x: 0, y: 0, z: 2.66 },
     marina: { x: 0.55, y: -0.18, z: 1.82 },
     driving_range: { x: 0, y: 0, z: 0.94 },
@@ -868,6 +943,7 @@ export function renderProceduralBuilding(
     country_home: { x: 0, y: 0, z: 1.34 },
     castle: { x: 0, y: 0.07, z: 1.42 },
     casino: { x: 0, y: -0.18, z: 2.6 },
+    helipad: { x: -0.88, y: -0.7, z: 0.76 },
   };
 
   const anchor = flagAnchors[type];

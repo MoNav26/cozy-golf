@@ -143,7 +143,7 @@ export function evaluateHole(state: GameState, hole: Hole): HoleRatings {
         if (tile.prop !== 'none') {
           const pinfo = PROP_INFO[tile.prop];
           if (pinfo.isTree) treeCount++;
-          if (pinfo.isLandmark) landmarkCount++;
+          if (pinfo.isLandmark) landmarkCount += tile.prop === 'grandstand' ? 1.5 : 1;
         }
       }
     }
@@ -370,7 +370,13 @@ export function canPlacePropAt(
   }
   if (prop.startsWith('bridge')) {
     if (tile.terrain !== 'water') {
-      return { ok: false, reason: 'Place Stone Bridges over Water tiles.' };
+      return { ok: false, reason: 'Place Bridges over Water tiles.' };
+    }
+    return { ok: true };
+  }
+  if (prop === 'sailboat') {
+    if (tile.terrain !== 'water') {
+      return { ok: false, reason: 'Place Sailboats on Water tiles.' };
     }
     return { ok: true };
   }

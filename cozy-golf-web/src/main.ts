@@ -844,7 +844,7 @@ function renderLevelPips(cur: number, max: number): string {
 }
 
 function renderSelectionCard(): string {
-  if (state.playMode.active) return '';
+  if (state.playMode.active || state.movingBuildingId || state.assigningStaffZoneId) return '';
   const b = state.selectedEntityId ? state.buildings.find((x) => x.id === state.selectedEntityId) : null;
   const s = state.selectedStaffId ? state.staff.find((x) => x.id === state.selectedStaffId) : null;
   if (!b && !s) return '';

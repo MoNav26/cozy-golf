@@ -2787,3 +2787,98 @@ input[type=range]::-moz-range-thumb {
   border-color:rgba(20, 48, 31, .12);
   color:#233d2e;
 }
+
+/* === Unified Resort List Containers & Hotkeys Reference === */
+.resort-list-container {
+  margin-top:12px;
+  border:1px solid var(--border-subtle);
+  border-radius:12px;
+  background:rgba(0,0,0,.22);
+  overflow:hidden;
+}
+.resort-container-head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  flex-wrap:wrap;
+  padding:8px 11px;
+  background:rgba(255,255,255,.05);
+  border-bottom:1px solid var(--border-subtle);
+}
+.resort-container-head h4 {
+  margin:0;
+  font-size:13px;
+  color:var(--accent-gold);
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+.resort-container-actions {
+  display:flex;
+  align-items:center;
+  gap:5px;
+  flex-wrap:wrap;
+}
+.resort-hire-bar {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex-wrap:wrap;
+  padding:7px 11px;
+  border-bottom:1px solid var(--border-subtle);
+  background:rgba(0,0,0,.14);
+}
+.resort-container-body {
+  max-height:290px;
+  overflow-y:auto;
+}
+.resort-container-body .resort-group {
+  margin-bottom:0;
+  border:none;
+  border-bottom:1px solid var(--border-subtle);
+  border-radius:0;
+  background:transparent;
+}
+.resort-container-body .resort-group:last-child {
+  border-bottom:none;
+}
+.resort-empty-msg {
+  padding:12px;
+  font-size:12px;
+  color:var(--text-muted);
+}
+#app[data-theme="light"] .resort-list-container {
+  background:rgba(255,255,255,.68);
+  border-color:rgba(20,48,31,.15);
+}
+#app[data-theme="light"] .resort-container-head {
+  background:rgba(20,48,31,.06);
+}
+#app[data-theme="light"] .resort-hire-bar {
+  background:rgba(20,48,31,.035);
+}
+.hotkeys-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fill, minmax(165px, 1fr));
+  gap:6px 10px;
+  font-size:11px;
+  color:var(--text-muted);
+  padding-top:4px;
+}
+.hotkeys-grid > div {
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+.hotkeys-grid kbd {
+  display:inline-block;
+  padding:1.5px 5px;
+  border-radius:4px;
+  font-size:10px;
+  font-weight:800;
+  font-family:ui-monospace, SFMono-Regular, Menlo, monospace;
+  background:var(--bg-card);
+  border:1px solid var(--border-subtle);
+  color:var(--accent-gold);
+}

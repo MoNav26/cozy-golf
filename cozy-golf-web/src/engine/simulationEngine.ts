@@ -57,6 +57,153 @@ function getLieDispersionBonus(tile: ReturnType<typeof getTile>): number {
   return 0;
 }
 
+export interface ShotCurvePhysics {
+  ux: number;
+  uy: number;
+  rx: number;
+  ry: number;
+  rawDist: number;
+  carryDist: number;
+  rollDist: number;
+  totalDist: number;
+  airTime: number;
+  vz: number;
+  peakZ: number;
+  signedBow: number;
+  vLat0: number;
+  aLat: number;
+  backspin: number;
+  distMult: number;
+  loftMult: number;
+  rollMult: number;
+}
+
+export function computeShotCurvePhysics(opts: {
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  club: ClubDef;
+  shotShape: ShotShape;
+  spinSkill?: number;
+  powerFactor?: number;
+  lieFactor?: number;
+  powerMult?: number;
+}): ShotCurvePhysics {
+  const dx = opts.targetX - opts.startX;
+  const dy = opts.targetY - opts.startY;
+  const rawDist = Math.hypot(dx, dy);
+  const safeDist = Math.max(0.01, rawDist);
+  const ux = dx / safeDist;
+  const uy = dy / safeDist;
+  // Orientation-preserving screen-right unit vector across all 4 isometric map rotations
+  const rx = -uy;
+  const ry = ux;
+
+  const isPutt = Boolean(opts.club.isPutter);
+  const powerMult = opts.powerMult ?? 1.0;
+  const powerFactor = opts.powerFactor ?? 1.0;
+  const lieFactor = opts.lieFactor ?? 1.0;
+  const spinSkill = opts.spinSkill ?? 3;
+  const spinMult = 0.8 + scaleSkillWithSoftCap(spinSkill) * 0.06;
+  const spinBonus = Math.max(0, (scaleSkillWithSoftCap(spinSkill) - 1) * 0.025);
+
+  const shape = opts.shotShape || 'normal';
+  // Authentic Sid Meier's SimGolf shot shaping traits:
+  // Draw (fade_r): Starts Right, curves Left, lower flight, +5% carry, extra forward roll.
+  // Fade (fade_l): Starts Left, curves Right, higher flight, -4% carry, soft checking landing.
+  const distMult =
+    shape === 'fade_r'
+      ? 1.05
+      : shape === 'fade_l'
+      ? 0.96
+      : shape === 'loft'
+      ? 0.88
+      : shape === 'punch'
+      ? 0.94
+      : 1.0;
+  const loftMult =
+    shape === 'fade_r'
+      ? 0.86
+      : shape === 'fade_l'
+      ? 1.15
+      : shape === 'loft'
+      ? 1.34
+      : shape === 'punch'
+      ? 0.56
+      : 1.0;
+  const rollMult =
+    shape === 'fade_r'
+      ? 1.28
+      : shape === 'fade_l'
+      ? 0.52
+      : shape === 'loft'
+      ? 0.32
+      : shape === 'punch'
+      ? 1.5
+      : 1.0;
+
+  const maxReach = opts.club.maxTiles * powerMult * 1.08;
+  const baseEffective = Math.min(maxReach, rawDist) * powerFactor * lieFactor;
+  const effectiveDist = baseEffective * distMult;
+  const carryFrac = isPutt ? 0 : Math.max(0.68, Math.min(0.94, 1 - opts.club.rollFactor * 0.44 * rollMult));
+  const carryDist = isPutt ? 0 : effectiveDist * carryFrac;
+
+  const backspin = isPutt
+    ? 0
+    : Math.min(
+        0.85,
+        (shape === 'loft' ? 0.58 + opts.club.loft * 0.12 : shape === 'fade_l' ? 0.34 : 0) +
+          (shape === 'loft' || shape === 'fade_l' ? spinBonus : 0)
+      );
+
+  const gravity = 9.2;
+  const z0 = 0.05;
+  const baseFlightTime = isPutt ? 0.01 : Math.max(0.65, Math.min(2.4, 0.55 + effectiveDist * 0.14));
+  const vz = isPutt ? 0 : 0.5 * gravity * baseFlightTime * (0.75 + opts.club.loft * 0.45) * loftMult;
+  const airTime = isPutt ? 0.01 : (vz + Math.sqrt(vz * vz + 2 * gravity * z0)) / gravity;
+  const peakZ = isPutt ? 0 : z0 + (vz * vz) / (2 * gravity);
+
+  // Estimate physical rollout distance matching stepBalls() fairway bounce + drag
+  const horizSpdEst = isPutt ? 0 : carryDist / Math.max(0.1, airTime);
+  const bounceDampEst = Math.min(1.08, 0.82 * Math.max(0.25, 1 - backspin * 0.55) * rollMult);
+  const estRollDist = isPutt
+    ? effectiveDist
+    : Math.max(0.12, (horizSpdEst * bounceDampEst - 0.14) / (3.76 * (1 + backspin * 1.25)));
+  const rollDist = estRollDist;
+  const totalDist = isPutt ? effectiveDist : carryDist + rollDist;
+
+  const bowSign = isPutt ? 0 : shape === 'fade_r' ? 1 : shape === 'fade_l' ? -1 : 0;
+  const bowMag =
+    bowSign === 0
+      ? 0
+      : Math.min(3.4, Math.max(0.45, carryDist * (0.21 + opts.club.loft * 0.04) * spinMult));
+  const signedBow = bowSign * bowMag;
+  const vLat0 = isPutt ? 0 : (4 * signedBow) / airTime;
+  const aLat = isPutt ? 0 : (-8 * signedBow) / (airTime * airTime);
+
+  return {
+    ux,
+    uy,
+    rx,
+    ry,
+    rawDist,
+    carryDist,
+    rollDist,
+    totalDist,
+    airTime,
+    vz,
+    peakZ,
+    signedBow,
+    vLat0,
+    aLat,
+    backspin,
+    distMult,
+    loftMult,
+    rollMult,
+  };
+}
+
 export function launchBall(
   state: GameState,
   opts: {
@@ -86,55 +233,48 @@ export function launchBall(
   const powerMult =
     pSkills && !opts.club.isPutter ? 1 + (scaleSkillWithSoftCap(pSkills.power) - 3) * 0.006 : 1.0;
 
-  const dx = opts.targetX - opts.startX;
-  const dy = opts.targetY - opts.startY;
-  const rawDist = Math.hypot(dx, dy);
-  const baseAngle = Math.atan2(dy, dx);
-
-  const spinMult = pSkills ? 0.76 + scaleSkillWithSoftCap(pSkills.spin) * 0.07 : 1.0;
-  const screenSign = getScreenCurveSign(opts.startX, opts.startY, opts.targetX, opts.targetY);
-  const spinCurve =
-    opts.shotShape === 'fade_l'
-      ? 1.25 * spinMult * screenSign
-      : opts.shotShape === 'fade_r'
-      ? -1.25 * spinMult * screenSign
-      : 0;
+  const phys = computeShotCurvePhysics({
+    startX: opts.startX,
+    startY: opts.startY,
+    targetX: opts.targetX,
+    targetY: opts.targetY,
+    club: opts.club,
+    shotShape: opts.shotShape,
+    spinSkill: pSkills ? pSkills.spin : 3,
+    powerFactor: opts.powerFactor,
+    lieFactor: liePenalty * getLieDistancePenalty(startTile),
+    powerMult,
+  });
 
   const accMult = pSkills ? Math.max(0.35, 1.18 - scaleSkillWithSoftCap(pSkills.accuracy) * 0.06) : 1.0;
   const spreadRad = (1.03 - opts.club.accuracy) * 0.34 * accMult;
-  const curveLeadRad = -spinCurve * 0.14;
-  const finalAngle = baseAngle + opts.accuracyError * spreadRad * (1 + getLieDispersionBonus(startTile)) + curveLeadRad;
-
-  const shapeDistMult =
-    opts.shotShape === 'loft' ? 0.88 : opts.shotShape === 'punch' ? 0.94 : 1.0;
-  const effectiveDist =
-    Math.min(opts.club.maxTiles * powerMult * 1.08, rawDist) *
-    opts.powerFactor *
-    liePenalty *
-    getLieDistancePenalty(startTile) *
-    shapeDistMult;
+  const errRad = opts.accuracyError * spreadRad * (1 + getLieDispersionBonus(startTile));
+  const cosE = Math.cos(errRad);
+  const sinE = Math.sin(errRad);
+  const ux = phys.ux * cosE - phys.uy * sinE;
+  const uy = phys.ux * sinE + phys.uy * cosE;
+  const rx = -uy;
+  const ry = ux;
 
   const isPutt = Boolean(opts.club.isPutter);
-  const flightTime = isPutt ? 0.01 : Math.max(0.65, Math.min(2.4, 0.55 + effectiveDist * 0.14));
-  const gravity = 9.2;
-
   let vx: number;
   let vy: number;
   let vz: number;
+  let curveAx = 0;
+  let curveAy = 0;
 
   if (isPutt) {
-    const speed = Math.max(0.9, effectiveDist * 2.15);
-    vx = Math.cos(finalAngle) * speed;
-    vy = Math.sin(finalAngle) * speed;
+    const speed = Math.max(0.9, phys.totalDist * 2.15);
+    vx = ux * speed;
+    vy = uy * speed;
     vz = 0;
   } else {
-    const carryFrac = 1 - opts.club.rollFactor * (opts.shotShape === 'loft' ? 0.35 : opts.shotShape === 'punch' ? 1.45 : 1.0);
-    const carryDist = effectiveDist * Math.max(0.58, carryFrac);
-    const horizSpeed = carryDist / flightTime;
-    vx = Math.cos(finalAngle) * horizSpeed;
-    vy = Math.sin(finalAngle) * horizSpeed;
-    const loftMult = opts.shotShape === 'loft' ? 1.32 : opts.shotShape === 'punch' ? 0.62 : 1.0;
-    vz = 0.5 * gravity * flightTime * (0.75 + opts.club.loft * 0.45) * loftMult;
+    const horizSpeed = phys.carryDist / phys.airTime;
+    vx = ux * horizSpeed + rx * phys.vLat0;
+    vy = uy * horizSpeed + ry * phys.vLat0;
+    vz = phys.vz;
+    curveAx = rx * phys.aLat;
+    curveAy = ry * phys.aLat;
   }
 
   if (opts.isPlayerBall || state.balls.length < 3) {
@@ -159,14 +299,6 @@ export function launchBall(
     }
   }
 
-  const backspin = Math.min(
-    0.85,
-    (opts.shotShape === 'loft' ? 0.55 + opts.club.loft * 0.1 : 0) +
-      (pSkills && !isPutt && (opts.shotShape === 'loft' || opts.shotShape === 'fade_l' || opts.shotShape === 'fade_r')
-        ? (scaleSkillWithSoftCap(pSkills.spin) - 1) * 0.025
-        : 0)
-  );
-
   const ball: GolfBall = {
     id: `ball_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
     ownerId: opts.ownerId,
@@ -179,8 +311,11 @@ export function launchBall(
     vx,
     vy,
     vz,
-    spinCurve,
-    backspin,
+    spinCurve: phys.signedBow,
+    curveAx,
+    curveAy,
+    shotShape: opts.shotShape,
+    backspin: phys.backspin,
     phase: isPutt ? 'rolling' : 'flight',
     trail: [{ x: opts.startX, y: opts.startY, z: 0.05 }],
     holeId: opts.holeId,
@@ -217,7 +352,10 @@ function stepBalls(state: GameState, dt: number): void {
       b.vx += Math.cos(state.windAngle) * windPush * dt;
       b.vy += Math.sin(state.windAngle) * windPush * dt;
 
-      if (Math.abs(b.spinCurve) > 0.01) {
+      if (b.curveAx || b.curveAy) {
+        b.vx += (b.curveAx || 0) * dt;
+        b.vy += (b.curveAy || 0) * dt;
+      } else if (Math.abs(b.spinCurve) > 0.01) {
         const spd = Math.hypot(b.vx, b.vy) || 1;
         const perpX = -b.vy / spd;
         const perpY = b.vx / spd;
@@ -299,9 +437,19 @@ function stepBalls(state: GameState, dt: number): void {
           b.vy = ny * (keep - pullBack);
         }
 
+        const shapeRollMult =
+          b.shotShape === 'fade_r'
+            ? 1.28
+            : b.shotShape === 'fade_l'
+            ? 0.52
+            : b.shotShape === 'punch'
+            ? 1.5
+            : b.shotShape === 'loft'
+            ? 0.32
+            : 1.0;
         const damp = Math.max(
-          0.12,
-          Math.min(0.85, tinfo.rollFriction * Math.max(0.25, 1 - (b.backspin || 0) * 0.55) * 0.55)
+          0.14,
+          Math.min(1.08, tinfo.rollFriction * Math.max(0.25, 1 - (b.backspin || 0) * 0.55) * 0.96 * shapeRollMult)
         );
         const lE = getTile(state, landTile.x + 1, landTile.y);
         const lW = getTile(state, landTile.x - 1, landTile.y);
@@ -763,22 +911,25 @@ function evaluateFlightObstaclePenalty(
   const dist = Math.hypot(dx, dy);
   if (dist < 0.8 || club.isPutter) return { penalty: 0, blockedEarly: false };
 
-  const perpX = -dy / dist;
-  const perpY = dx / dist;
-  const screenSign = getScreenCurveSign(x0, y0, x1, y1);
-  const curveAmt =
-    shape === 'fade_l' ? 1.15 * screenSign : shape === 'fade_r' ? -1.15 * screenSign : 0;
-  const peakZ = Math.min(4.8, dist * club.loft * (shape === 'loft' ? 0.62 : shape === 'punch' ? 0.22 : 0.42));
+  const phys = computeShotCurvePhysics({
+    startX: x0,
+    startY: y0,
+    targetX: x1,
+    targetY: y1,
+    club,
+    shotShape: shape,
+  });
+  const carryEnd = Math.max(0.8, phys.carryDist);
 
   let penalty = 0;
   let blockedEarly = false;
-  const steps = Math.max(8, Math.ceil(dist * 2.2));
+  const steps = Math.max(8, Math.ceil(carryEnd * 2.2));
   for (let i = 1; i < steps; i++) {
     const t = i / steps;
-    const curve = Math.sin(t * Math.PI) * curveAmt * (dist * 0.14);
-    const wx = x0 + dx * t + perpX * curve;
-    const wy = y0 + dy * t + perpY * curve;
-    const wz = 4 * t * (1 - t) * peakZ;
+    const lat = 4 * t * (1 - t) * phys.signedBow;
+    const wx = x0 + phys.ux * (carryEnd * t) + phys.rx * lat;
+    const wy = y0 + phys.uy * (carryEnd * t) + phys.ry * lat;
+    const wz = 4 * t * (1 - t) * phys.peakZ;
 
     const tile = getTile(state, Math.floor(wx), Math.floor(wy));
     if (!tile) continue;
@@ -1207,12 +1358,52 @@ function stepGolfers(state: GameState, dt: number): void {
 
     g.energy = Math.max(0, g.energy - dt * (g.hasCart ? 0.22 : 0.48));
     g.hunger = Math.min(100, g.hunger + dt * 0.42);
+    if (g.restCooldown) g.restCooldown = Math.max(0, g.restCooldown - dt);
 
     const hole = state.holes[g.currentHoleIndex];
-    if (!hole && g.state !== 'leaving' && g.state !== 'visiting_amenity' && g.state !== 'celebrating') {
+    if (!hole && g.state !== 'leaving' && g.state !== 'visiting_amenity' && g.state !== 'celebrating' && g.state !== 'resting') {
       g.state = 'leaving';
       g.waypoints = undefined;
     }
+
+    const tryStartRestStop = (preferMood = false): boolean => {
+      if ((g.restCooldown || 0) > 0) return false;
+      const gx = Math.floor(g.x);
+      const gy = Math.floor(g.y);
+      let bestTile: (typeof state.tiles)[number] | null = null;
+      let bestScore = Infinity;
+      const rad = 9;
+      for (let oy = -rad; oy <= rad; oy++) {
+        for (let ox = -rad; ox <= rad; ox++) {
+          const t = getTile(state, gx + ox, gy + oy);
+          if (!t || !isTileWalkable(state, t.x, t.y)) continue;
+          const isBench = t.prop === 'bench';
+          const isRestScenic = t.prop === 'gazebo' || t.prop === 'fountain' || t.prop === 'statue';
+          if (!isBench && (!preferMood || !isRestScenic)) continue;
+          const occupied = state.golfers.some(
+            (o) =>
+              o.id !== g.id &&
+              o.state === 'resting' &&
+              o.restTargetX !== undefined &&
+              Math.hypot(o.restTargetX - (t.x + 0.5), (o.restTargetY ?? 0) - (t.y + 0.5)) < 0.7
+          );
+          if (occupied) continue;
+          const d = Math.hypot(t.x + 0.5 - g.x, t.y + 0.5 - g.y) - (isBench ? 1.8 : 0);
+          if (d < bestScore) {
+            bestScore = d;
+            bestTile = t;
+          }
+        }
+      }
+      if (!bestTile) return false;
+      g.restTargetX = bestTile.x + 0.5;
+      g.restTargetY = bestTile.y + 0.5;
+      g.restProp = bestTile.prop;
+      g.state = 'resting';
+      g.stateTimer = 0;
+      g.waypoints = undefined;
+      return true;
+    };
 
     const walkToward = (tx: number, ty: number): boolean => {
       if (!g.waypoints || g.waypoints.length === 0) {
@@ -1262,7 +1453,7 @@ function stepGolfers(state: GameState, dt: number): void {
       for (let oi = 0; oi < state.golfers.length; oi++) {
         const o = state.golfers[oi];
         if (o.id === g.id || o.currentHoleIndex !== g.currentHoleIndex) continue;
-        if (o.state === 'leaving' || o.state === 'visiting_amenity') continue;
+        if (o.state === 'leaving' || o.state === 'visiting_amenity' || o.state === 'resting') continue;
         const distFromTee = Math.hypot(o.x - teeX, o.y - teeY);
         if (
           ((o.state === 'preparing_shot' || o.state === 'swinging' || o.state === 'watching_ball') &&
@@ -1277,6 +1468,9 @@ function stepGolfers(state: GameState, dt: number): void {
       }
 
       if (!teeOccupied && aheadInQueue === 0) {
+        if (!g.hasCart && g.energy < 68 && Math.random() < dt * 0.55 && tryStartRestStop(g.mood < 75)) {
+          continue;
+        }
         if (walkToward(teeX, teeY)) {
           g.ballX = teeX;
           g.ballY = teeY;
@@ -1464,10 +1658,43 @@ function stepGolfers(state: GameState, dt: number): void {
         if (bldg) {
           g.targetAmenityId = bldg.id;
           g.state = 'visiting_amenity';
+        } else if ((g.energy < 78 || g.mood < 76) && tryStartRestStop(g.mood < 78)) {
+          // Rest at nearby bench or scenic gazebo/fountain
         } else if (g.currentHoleIndex < state.holes.length) {
           g.state = 'walking_to_tee';
         } else {
           g.state = 'leaving';
+        }
+      }
+    } else if (g.state === 'resting') {
+      if (g.stateTimer <= 0) {
+        const rx = g.restTargetX ?? g.x;
+        const ry = g.restTargetY ?? g.y;
+        if (walkToward(rx, ry)) {
+          g.stateTimer = 3.5;
+          const p = g.restProp;
+          const txt =
+            p === 'gazebo'
+              ? 'Shady gazebo break!'
+              : p === 'fountain'
+              ? 'So relaxing! ⛲'
+              : p === 'statue'
+              ? 'Admiring the statue!'
+              : 'Nice rest on the bench!';
+          g.bubble = { icon: 'happy', text: txt, ttl: 2.8 };
+        }
+      } else {
+        g.stateTimer -= dt;
+        g.energy = Math.min(100, g.energy + dt * 11);
+        g.mood = Math.min(100, g.mood + dt * 3.5);
+        g.fun = Math.min(100, g.fun + dt * 2.5);
+        if (g.stateTimer <= 0) {
+          g.restCooldown = 32;
+          g.restTargetX = undefined;
+          g.restTargetY = undefined;
+          g.restProp = undefined;
+          g.waypoints = undefined;
+          g.state = g.currentHoleIndex < state.holes.length ? 'walking_to_tee' : 'leaving';
         }
       }
     } else if (g.state === 'visiting_amenity') {

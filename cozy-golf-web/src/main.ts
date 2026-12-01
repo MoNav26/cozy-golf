@@ -428,21 +428,34 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (modal === 'none') {
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !state.playMode.active) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const k = e.key.toLowerCase();
-      if (k === 'z' && !e.shiftKey) {
+      if (k === 's') {
         e.preventDefault();
-        handleUndoAction();
+        state.pendingTee = null;
+        modal = 'save';
+        audioEngine.playSfx('ui_click', state.settings);
+        renderModal();
         return;
       }
-      if (k === 'y' || (k === 'z' && e.shiftKey)) {
-        e.preventDefault();
-        handleRedoAction();
-        return;
+      if (!state.playMode.active) {
+        if (k === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          handleUndoAction();
+          return;
+        }
+        if (k === 'y' || (k === 'z' && e.shiftKey)) {
+          e.preventDefault();
+          handleRedoAction();
+          return;
+        }
       }
     }
 
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     keysHeld.add(e.key.toLowerCase());
+    const lk = e.key.toLowerCase();
+
     if (e.code === 'Space') {
       if (state.playMode.active) {
         e.preventDefault();
@@ -458,20 +471,257 @@ window.addEventListener('keydown', (e) => {
         }
         renderHud();
       }
-    } else if (e.key === 'g' || e.key === 'G') {
-      state.settings.showGrid = !state.settings.showGrid;
-      renderHud();
-    } else if (e.key === 'm' || e.key === 'M') {
+      return;
+    }
+
+    // Shared Camera / Display Hotkeys (non-conflicting with WASD/Arrows)
+    if (e.key === '+' || e.key === '=') {
+      cam.zoom = Math.min(1.85, cam.zoom * 1.16);
+      return;
+    } else if (e.key === '-' || e.key === '_') {
+      cam.zoom = Math.max(0.42, cam.zoom * 0.86);
+      return;
+    } else if (lk === 'c' || e.key === 'Home') {
+      if (state.playMode.active) centerCameraOnGrid(state.playMode.ballX, state.playMode.ballY);
+      else centerCameraOnGrid(20, 22);
+      audioEngine.playSfx('ui_click', state.settings);
+      return;
+    } else if (lk === 'm') {
       state.settings.mapRotation = (((state.settings.mapRotation || 0) + 1) % 4) as 0 | 1 | 2 | 3;
       centerCameraOnGrid(state.mapWidth / 2, state.mapHeight / 2);
       renderHud();
       showToast(`Map rotated ${state.settings.mapRotation * 90}°.`);
-    } else if ((e.key === 'r' || e.key === 'R') && !state.playMode.active) {
+      return;
+    } else if (lk === 'g') {
+      state.settings.showGrid = !state.settings.showGrid;
+      renderHud();
+      return;
+    } else if (lk === 'f') {
+      if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+      else document.documentElement.requestFullscreen?.().catch(() => {});
+      return;
+    } else if (lk === 'l') {
+      state.settings.uiTheme = state.settings.uiTheme === 'light' ? 'dark' : 'light';
+      writeUiPref('cozy_golf_ui_theme', state.settings.uiTheme);
+      syncUiTheme();
+      renderHud();
+      showToast(state.settings.uiTheme === 'light' ? 'Light Ivory theme enabled.' : 'Dark Emerald theme enabled.');
+      return;
+    } else if (e.key === '?' || e.key === '/') {
+      e.preventDefault();
+      state.pendingTee = null;
+      modal = 'settings';
+      audioEngine.playSfx('ui_click', state.settings);
+      renderModal();
+      return;
+    }
+
+    if (state.playMode.active) {
+      const pm = state.playMode;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        triggerSwingStep(state);
+        renderHud();
+      } else if (lk === '1' || lk === '2' || lk === '3' || lk === '4' || lk === '5') {
+        const shapes: ShotShape[] = ['normal', 'fade_l', 'fade_r', 'loft', 'punch'];
+        setPlayShotShape(state, shapes[Number(lk) - 1]);
+        renderHud();
+      } else if (lk === 'q' || e.key === '[') {
+        setPlayClub(state, pm.selectedClubIndex - 1);
+        renderHud();
+      } else if (lk === 'e' || e.key === ']') {
+        setPlayClub(state, pm.selectedClubIndex + 1);
+        renderHud();
+      } else if (lk === 'z') {
+        quickHitShot(state);
+        window.__cozyGolfDirty = true;
+        renderHud();
+      }
+      return;
+    }
+
+    // Build & Management Mode Hotkeys
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      if (state.selectedEntityId) {
+        const snap = captureSnapshot(state);
+        const res = demolishBuilding(state, state.selectedEntityId);
+        if (res.ok) {
+          pushUndoSnapshot(snap);
+          window.__cozyGolfDirty = true;
+        }
+        showToast(res.message);
+        updateHudTick();
+        renderHud();
+      } else {
+        state.selectedTool = 'bulldoze';
+        state.pendingTee = null;
+        audioEngine.playSfx('ui_click', state.settings);
+        showToast('Bulldoze / Demolish active (click trees, props, buildings, or reset turf).');
+        renderHud();
+      }
+    } else if (lk === 'x') {
+      state.selectedTool = 'bulldoze';
+      state.pendingTee = null;
+      audioEngine.playSfx('ui_click', state.settings);
+      showToast('Bulldoze / Demolish tool active.');
+      renderHud();
+    } else if (lk === 'v' || lk === 'q') {
+      state.selectedTool = 'select';
+      state.pendingTee = null;
+      audioEngine.playSfx('ui_click', state.settings);
+      renderHud();
+    } else if (lk === 'r') {
       triggerRotateAction();
-    } else if ((e.key === 't' || e.key === 'T') && !state.playMode.active) {
+    } else if (lk === 't') {
       state.buildingStyle = (state.buildingStyle + 1) % 3;
       showToast(`Building style ${state.buildingStyle + 1} selected.`);
       renderHud();
+    } else if (e.key === '[') {
+      state.brushSize = Math.max(1, state.brushSize - 1) as 1 | 2 | 3;
+      audioEngine.playSfx('ui_click', state.settings);
+      renderHud();
+    } else if (e.key === ']') {
+      state.brushSize = Math.min(3, state.brushSize + 1) as 1 | 2 | 3;
+      audioEngine.playSfx('ui_click', state.settings);
+      renderHud();
+    } else if (e.key === 'Tab') {
+      const subcatDefs = DOCK_SUBCATS[state.selectedCategory];
+      if (subcatDefs && subcatDefs.length > 0) {
+        e.preventDefault();
+        dockCollapsed = false;
+        const cur = selectedSubcat[state.selectedCategory] || 'all';
+        const idx = subcatDefs.findIndex(([sid]) => sid === cur);
+        const step = e.shiftKey ? -1 : 1;
+        const nextIdx = (Math.max(0, idx) + step + subcatDefs.length) % subcatDefs.length;
+        const nextSub = subcatDefs[nextIdx][0];
+        selectedSubcat[state.selectedCategory] = nextSub;
+        const matching = TOOL_CATALOG.filter(
+          (t) => t.cat === state.selectedCategory && (nextSub === 'all' || t.subcat === nextSub)
+        );
+        if (matching.length > 0 && !matching.some((t) => t.id === state.selectedTool)) {
+          const first = matching.find((t) => !isToolLocked(state, t.id)) || matching[0];
+          if (first) state.selectedTool = first.id;
+        }
+        audioEngine.playSfx('ui_click', state.settings);
+        renderHud();
+      }
+    } else if (['1', '2', '3', '4', '5', '6'].includes(e.key)) {
+      const cats: ToolCategory[] = ['terrain', 'holes', 'sculpt', 'scenery', 'buildings', 'staff'];
+      const cat = cats[Number(e.key) - 1];
+      if (cat) {
+        dockCollapsed = false;
+        state.selectedCategory = cat;
+        state.pendingTee = null;
+        const activeSub = DOCK_SUBCATS[cat] ? selectedSubcat[cat] || 'all' : 'all';
+        const first =
+          TOOL_CATALOG.find(
+            (t) => t.cat === cat && (activeSub === 'all' || t.subcat === activeSub) && !isToolLocked(state, t.id)
+          ) || TOOL_CATALOG.find((t) => t.cat === cat);
+        if (first) state.selectedTool = first.id;
+        audioEngine.playSfx('ui_click', state.settings);
+        renderHud();
+      }
+    } else if (e.key === '0') {
+      if (state.settings.simSpeed === 0) {
+        state.settings.simSpeed = state.settings.lastSimSpeed || 1;
+      } else {
+        state.settings.lastSimSpeed = state.settings.simSpeed as 1 | 2 | 3;
+        state.settings.simSpeed = 0;
+      }
+      renderHud();
+    } else if (e.key === '.' || e.key === '>') {
+      const cur = state.settings.simSpeed;
+      const nxt = Math.min(3, cur + 1) as 0 | 1 | 2 | 3;
+      state.settings.simSpeed = nxt;
+      if (nxt > 0) state.settings.lastSimSpeed = nxt as 1 | 2 | 3;
+      audioEngine.playSfx('ui_click', state.settings);
+      renderHud();
+    } else if (e.key === ',' || e.key === '<') {
+      const cur = state.settings.simSpeed;
+      const nxt = Math.max(0, cur - 1) as 0 | 1 | 2 | 3;
+      state.settings.simSpeed = nxt;
+      if (nxt > 0) state.settings.lastSimSpeed = nxt as 1 | 2 | 3;
+      audioEngine.playSfx('ui_click', state.settings);
+      renderHud();
+    } else if (lk === 'p') {
+      const next = state.settings.dockPinned === false;
+      state.settings.dockPinned = next;
+      if (next) dockCollapsed = false;
+      writeUiPref('cozy_golf_dock_pinned', next ? '1' : '0');
+      renderHud();
+      showToast(next ? 'Bottom menu pinned open.' : 'Bottom menu auto-hides — hover bottom edge to open.');
+    } else if (lk === 'b') {
+      dockCollapsed = !dockCollapsed;
+      renderHud();
+    } else if (lk === 'h') {
+      drawerCollapsed = !drawerCollapsed;
+      audioEngine.playSfx('ui_click', state.settings);
+      renderHud();
+    } else if (lk === 'u') {
+      if (state.selectedEntityId) {
+        const snap = captureSnapshot(state);
+        const res = upgradeBuilding(state, state.selectedEntityId);
+        if (res.ok) {
+          pushUndoSnapshot(snap);
+          window.__cozyGolfDirty = true;
+        }
+        showToast(res.message);
+        renderHud();
+      } else if (state.selectedStaffId) {
+        const snap = captureSnapshot(state);
+        const res = upgradeStaff(state, state.selectedStaffId);
+        if (res.ok) {
+          pushUndoSnapshot(snap);
+          window.__cozyGolfDirty = true;
+        }
+        showToast(res.message);
+        renderHud();
+      }
+    } else if (lk === 'n') {
+      if (state.selectedEntityId) {
+        state.movingBuildingId = state.movingBuildingId === state.selectedEntityId ? null : state.selectedEntityId;
+        state.selectedTool = 'select';
+        renderHud();
+      } else if (state.selectedStaffId) {
+        state.assigningStaffZoneId =
+          state.assigningStaffZoneId === state.selectedStaffId ? null : state.selectedStaffId;
+        state.selectedTool = 'select';
+        renderHud();
+      }
+    } else if (lk === 'j') {
+      state.pendingTee = null;
+      modal = 'resort';
+      audioEngine.playSfx('ui_click', state.settings);
+      renderModal();
+    } else if (lk === 'k') {
+      state.pendingTee = null;
+      modal = 'skills';
+      audioEngine.playSfx('ui_click', state.settings);
+      renderModal();
+    } else if (lk === 'o') {
+      state.pendingTee = null;
+      modal = 'tournaments';
+      audioEngine.playSfx('ui_click', state.settings);
+      renderModal();
+    } else if (lk === 'i') {
+      const res = startPlayMode(state, 'full_round');
+      if (!res.ok && res.message) showToast(res.message);
+      else if (state.holes[0]) centerCameraOnGrid(state.holes[0].teeX, state.holes[0].teeY);
+      renderHud();
+    }
+  } else {
+    const lk = e.key.toLowerCase();
+    if (
+      (modal === 'resort' && lk === 'j') ||
+      (modal === 'skills' && lk === 'k') ||
+      (modal === 'tournaments' && lk === 'o') ||
+      (modal === 'settings' && (e.key === '?' || e.key === '/'))
+    ) {
+      e.preventDefault();
+      modal = 'none';
+      audioEngine.playSfx('ui_click', state.settings);
+      renderModal();
     }
   }
 });
@@ -1198,7 +1448,11 @@ function renderHud(): void {
         <div class="drawer-card">
           <div class="drawer-header">
             <span id="holes-header">Holes (${state.holes.length}/18)</span>
-            <span id="holes-par-total">P0</span>
+            <div style="display:flex;align-items:center;gap:4px">
+              <span id="holes-par-total">P0</span>
+              <button class="btn btn-mini" data-action="expand-all-holes" title="Expand All Hole Details">▾ All</button>
+              <button class="btn btn-mini" data-action="collapse-all-holes" title="Collapse All Hole Details">▴ All</button>
+            </div>
           </div>
           <div class="hole-sort-bar" aria-label="Sort holes">
             ${(
@@ -1371,20 +1625,20 @@ function renderHud(): void {
             <button class="btn sq-btn dock-history-btn" id="btn-dock-undo" data-action="undo" title="Undo (Ctrl+Z)" ${canUndo() ? '' : 'disabled'}>${SVG_ICONS.undo}</button>
             <button class="btn sq-btn dock-history-btn" id="btn-dock-redo" data-action="redo" title="Redo (Ctrl+Y)" ${canRedo() ? '' : 'disabled'}>${SVG_ICONS.redo}</button>
             <div class="bar-divider" aria-hidden="true"></div>
-            <button class="btn sq-btn ${state.selectedTool === 'select' ? 'btn-gold' : ''}" data-action="tool" data-val="select" title="Select / Pan & Inspect">${SVG_ICONS.pan}<span class="btn-label-mobile">Select</span></button>
+            <button class="btn sq-btn ${state.selectedTool === 'select' ? 'btn-gold' : ''}" data-action="tool" data-val="select" title="Select / Pan & Inspect (V)">${SVG_ICONS.pan}<span class="btn-label-mobile">Select</span></button>
             <button class="btn sq-btn ${state.selectedTool === 'rotate' ? 'btn-gold' : ''}" data-action="rotate-btn" title="Rotate Placement (R) — Current: ${state.buildingRotation * 90}°">
               ${SVG_ICONS.rotatePlacement}<span class="sq-badge">${state.buildingRotation * 90}°</span>
             </button>
-            <button class="btn sq-btn ${state.selectedTool === 'bulldoze' ? 'btn-danger' : ''}" data-action="tool" data-val="bulldoze" title="Clear / Bulldoze">${SVG_ICONS.trash}</button>
+            <button class="btn sq-btn ${state.selectedTool === 'bulldoze' ? 'btn-danger' : ''}" data-action="tool" data-val="bulldoze" title="Clear / Bulldoze (X or Del)">${SVG_ICONS.trash}</button>
             <button class="btn sq-btn" data-action="cycle-style" title="Building Style ${state.buildingStyle + 1} (T)">${SVG_ICONS.palette}<span class="sq-badge">${state.buildingStyle + 1}</span></button>
-            <div class="seg-group" title="Terrain Brush — square footprint">
+            <div class="seg-group" title="Terrain Brush — square footprint ([ / ])">
               <button class="seg-btn sq-seg ${state.brushSize === 1 ? 'active' : ''}" data-action="brush" data-val="1" title="Single grid square (1×1)">1×1</button>
               <button class="seg-btn sq-seg ${state.brushSize === 2 ? 'active' : ''}" data-action="brush" data-val="2" title="3×3 square">3×3</button>
               <button class="seg-btn sq-seg ${state.brushSize === 3 ? 'active' : ''}" data-action="brush" data-val="3" title="5×5 square">5×5</button>
             </div>
             <div class="bar-divider" aria-hidden="true"></div>
-            <button class="btn sq-btn ${isPinned ? 'btn-gold' : ''}" data-action="toggle-dock-pin" title="${isPinned ? 'Bottom Dock Pinned (click for auto-hide)' : 'Auto-Hide Enabled (click to pin open)'}">${SVG_ICONS.pin}</button>
-            <button class="btn sq-btn" data-action="toggle-dock-collapse" title="Collapse Bottom Dock">▾</button>
+            <button class="btn sq-btn ${isPinned ? 'btn-gold' : ''}" data-action="toggle-dock-pin" title="${isPinned ? 'Bottom Dock Pinned (P — click for auto-hide)' : 'Auto-Hide Enabled (P — click to pin open)'}">${SVG_ICONS.pin}</button>
+            <button class="btn sq-btn" data-action="toggle-dock-collapse" title="Collapse Bottom Dock (B)">▾</button>
           </div>
         </div>
 
@@ -1544,11 +1798,11 @@ function renderPlayDock(): string {
         <div class="seg-group" title="Shot Shape">
           ${(
             [
-              ['normal', '●', 'Normal Shot'],
-              ['fade_l', '↱ Fade', 'Fade (left to right)'],
-              ['fade_r', '↰ Draw', 'Draw (right to left)'],
-              ['loft', '↑ Loft', 'High Loft'],
-              ['punch', '↓ Punch', 'Low Punch'],
+              ['normal', '● Straight', 'Normal straight shot (1)'],
+              ['fade_l', '↱ Fade', 'Fade: Starts Left → Curves Right • Higher, Soft Landing (2)'],
+              ['fade_r', '↰ Draw', 'Draw: Starts Right → Curves Left • Lower, +Distance & Roll (3)'],
+              ['loft', '↑ Loft', 'High Loft: Clears trees & checks up fast (4)'],
+              ['punch', '↓ Punch', 'Low Punch: Stays under branches & runs far (5)'],
             ] as const
           )
             .map(
@@ -1855,6 +2109,13 @@ function renderSaveLoadModal(modeKind: 'save' | 'load'): string {
 function renderModal(): void {
   const prevCard = modalRoot.querySelector('.modal-card') as HTMLElement | null;
   const preserveScroll = prevCard && modal === lastRenderedModal ? prevCard.scrollTop : 0;
+  const preservedInnerScrolls: Record<string, number> = {};
+  if (modal === lastRenderedModal) {
+    modalRoot.querySelectorAll<HTMLElement>('[data-scroll-id]').forEach((el) => {
+      const id = el.dataset.scrollId;
+      if (id) preservedInnerScrolls[id] = el.scrollTop;
+    });
+  }
   lastRenderedModal = modal;
 
   const setModalHtml = (html: string) => {
@@ -1862,6 +2123,12 @@ function renderModal(): void {
     if (preserveScroll > 0) {
       const nextCard = modalRoot.querySelector('.modal-card') as HTMLElement | null;
       if (nextCard) nextCard.scrollTop = preserveScroll;
+    }
+    for (const [id, st] of Object.entries(preservedInnerScrolls)) {
+      if (st > 0) {
+        const el = modalRoot.querySelector<HTMLElement>(`[data-scroll-id="${id}"]`);
+        if (el) el.scrollTop = st;
+      }
     }
   };
 
@@ -1983,7 +2250,7 @@ function renderModal(): void {
             </div>
           </div>
 
-          <div class="settings-section" style="margin-bottom:0">
+          <div class="settings-section">
             <div class="settings-section-title">Save Slots, History &amp; Backup</div>
             <div class="setting-row" style="border-bottom:none;padding-top:4px">
               <div class="controls-strip">
@@ -1997,6 +2264,30 @@ function renderModal(): void {
                 <button class="btn btn-danger" data-action="new-resort">${SVG_ICONS.sprout} New Resort</button>
                 <button class="btn" data-action="new-blank-resort" title="Start from clear, generated-free land">${SVG_ICONS.blank} Blank Resort</button>
               </div>
+            </div>
+          </div>
+
+          <div class="settings-section" style="margin-bottom:0">
+            <div class="settings-section-title">Keyboard Shortcuts &amp; Hotkeys</div>
+            <div class="hotkeys-grid">
+              <div><kbd>1–6</kbd> Dock Tabs</div>
+              <div><kbd>Tab</kbd> Sub-Category</div>
+              <div><kbd>X / Del</kbd> Bulldoze / Sell</div>
+              <div><kbd>V / Q</kbd> Select Tool</div>
+              <div><kbd>R / T</kbd> Rotate / Style</div>
+              <div><kbd>[ / ]</kbd> Brush Size</div>
+              <div><kbd>U / N</kbd> Upgrade / Move</div>
+              <div><kbd>P / B</kbd> Pin / Hide Dock</div>
+              <div><kbd>H / L</kbd> Panel / Theme</div>
+              <div><kbd>M / G</kbd> Compass / Grid</div>
+              <div><kbd>Space</kbd> Pause / Swing</div>
+              <div><kbd>0 / , / .</kbd> Sim Speed</div>
+              <div><kbd>J / K / O</kbd> Resort/Skills/Tour</div>
+              <div><kbd>I</kbd> Play Course</div>
+              <div><kbd>WASD</kbd> Pan • <kbd>+/-</kbd> Zoom</div>
+              <div><kbd>1–5 (Play)</kbd> Shot Shape</div>
+              <div><kbd>Q / E (Play)</kbd> Club Select</div>
+              <div><kbd>Z (Play)</kbd> Quick Hit</div>
             </div>
           </div>
         </div>
@@ -2256,31 +2547,55 @@ function renderModal(): void {
               .join('')}
           </div>
 
-          <div class="resort-section-head">
-            <h4>${SVG_ICONS.staff} Staff Roster (${state.staff.length})</h4>
-            ${
-              allStaffBatch.upgradeable > 0
-                ? `<button class="btn ${allStaffBatch.count > 0 ? 'btn-gold' : ''}" data-action="upgrade-all-staff" ${allStaffBatch.count === 0 ? 'disabled' : ''}>⬆ Upgrade All Staff (${allStaffBatch.count}/${allStaffBatch.upgradeable} · $${allStaffBatch.total.toLocaleString()})</button>`
-                : ''
-            }
+          <div class="resort-list-container">
+            <div class="resort-container-head">
+              <h4>${SVG_ICONS.staff} Employees Roster (${state.staff.length})</h4>
+              <div class="resort-container-actions">
+                ${
+                  state.staff.length > 0
+                    ? `<button class="btn btn-mini" data-action="expand-all-staff" title="Expand all roles and employees">▾ Expand All</button>
+                       <button class="btn btn-mini" data-action="collapse-all-staff" title="Collapse all roles and employees">▴ Collapse All</button>`
+                    : ''
+                }
+                ${
+                  allStaffBatch.upgradeable > 0
+                    ? `<button class="btn btn-mini ${allStaffBatch.count > 0 ? 'btn-gold' : ''}" data-action="upgrade-all-staff" ${allStaffBatch.count === 0 ? 'disabled' : ''}>⬆ Upgrade All (${allStaffBatch.count}/${allStaffBatch.upgradeable} · $${allStaffBatch.total.toLocaleString()})</button>`
+                    : ''
+                }
+              </div>
+            </div>
+            <div class="resort-hire-bar">
+              <button class="btn btn-mini" data-action="hire" data-val="groundskeeper">+ Groundskeeper ($400)</button>
+              <button class="btn btn-mini" data-action="hire" data-val="drinkcart">+ Drink Cart ($600)</button>
+              <button class="btn btn-mini" data-action="hire" data-val="marshal">+ Marshal ($500)</button>
+              <button class="btn btn-mini" data-action="hire" data-val="caddy">+ Pro Caddy ($550)</button>
+            </div>
+            <div class="resort-container-body" data-scroll-id="staff-list">
+              ${state.staff.length === 0 ? '<div class="resort-empty-msg">No staff hired yet.</div>' : staffGroupsHtml}
+            </div>
           </div>
-          <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
-            <button class="btn" data-action="hire" data-val="groundskeeper">+ Groundskeeper ($400)</button>
-            <button class="btn" data-action="hire" data-val="drinkcart">+ Drink Cart ($600)</button>
-            <button class="btn" data-action="hire" data-val="marshal">+ Marshal ($500)</button>
-            <button class="btn" data-action="hire" data-val="caddy">+ Pro Caddy ($550)</button>
-          </div>
-          ${state.staff.length === 0 ? '<div style="font-size:12px;color:var(--text-muted)">No staff hired yet.</div>' : staffGroupsHtml}
 
-          <div class="resort-section-head">
-            <h4>${SVG_ICONS.facility} Facilities (${state.buildings.length})</h4>
-            ${
-              allBldgBatch.upgradeable > 0
-                ? `<button class="btn ${allBldgBatch.count > 0 ? 'btn-gold' : ''}" data-action="upgrade-all-buildings" ${allBldgBatch.count === 0 ? 'disabled' : ''}>⬆ Upgrade All Facilities (${allBldgBatch.count}/${allBldgBatch.upgradeable} · $${allBldgBatch.total.toLocaleString()})</button>`
-                : ''
-            }
+          <div class="resort-list-container">
+            <div class="resort-container-head">
+              <h4>${SVG_ICONS.facility} Facilities &amp; Buildings (${state.buildings.length})</h4>
+              <div class="resort-container-actions">
+                ${
+                  state.buildings.length > 0
+                    ? `<button class="btn btn-mini" data-action="expand-all-buildings" title="Expand all building groups and units">▾ Expand All</button>
+                       <button class="btn btn-mini" data-action="collapse-all-buildings" title="Collapse all building groups and units">▴ Collapse All</button>`
+                    : ''
+                }
+                ${
+                  allBldgBatch.upgradeable > 0
+                    ? `<button class="btn btn-mini ${allBldgBatch.count > 0 ? 'btn-gold' : ''}" data-action="upgrade-all-buildings" ${allBldgBatch.count === 0 ? 'disabled' : ''}>⬆ Upgrade All (${allBldgBatch.count}/${allBldgBatch.upgradeable} · $${allBldgBatch.total.toLocaleString()})</button>`
+                    : ''
+                }
+              </div>
+            </div>
+            <div class="resort-container-body" data-scroll-id="bldg-list">
+              ${state.buildings.length === 0 ? '<div class="resort-empty-msg">No buildings placed yet.</div>' : bldgGroupsHtml}
+            </div>
           </div>
-          ${state.buildings.length === 0 ? '<div style="font-size:12px;color:var(--text-muted)">No buildings placed yet.</div>' : bldgGroupsHtml}
 
           <h4 style="color:var(--accent-gold);margin:14px 0 6px 0">${SVG_ICONS.ledger} Daily Financial Ledger</h4>
           ${
@@ -2989,6 +3304,51 @@ document.addEventListener('click', (e) => {
       if (collapsedResortGroups.has(val)) collapsedResortGroups.delete(val);
       else collapsedResortGroups.add(val);
       if (modal === 'resort') renderModal();
+      break;
+    }
+    case 'expand-all-staff': {
+      for (const role of ['groundskeeper', 'drinkcart', 'marshal', 'caddy'] as const) {
+        collapsedResortGroups.delete(`staff:${role}`);
+      }
+      for (const s of state.staff) expandedStaffIds.add(s.id);
+      if (modal === 'resort') renderModal();
+      break;
+    }
+    case 'collapse-all-staff': {
+      for (const role of ['groundskeeper', 'drinkcart', 'marshal', 'caddy'] as const) {
+        collapsedResortGroups.add(`staff:${role}`);
+      }
+      expandedStaffIds.clear();
+      if (modal === 'resort') renderModal();
+      break;
+    }
+    case 'expand-all-buildings': {
+      for (const b of state.buildings) {
+        collapsedResortGroups.delete(`bldg:${b.type}`);
+        expandedBuildingIds.add(b.id);
+      }
+      if (modal === 'resort') renderModal();
+      break;
+    }
+    case 'collapse-all-buildings': {
+      for (const b of state.buildings) {
+        collapsedResortGroups.add(`bldg:${b.type}`);
+      }
+      expandedBuildingIds.clear();
+      if (modal === 'resort') renderModal();
+      break;
+    }
+    case 'expand-all-holes': {
+      for (const h of state.holes) expandedHoleIds.add(String(h.id));
+      lastHoleListKey = '';
+      updateHudTick();
+      break;
+    }
+    case 'collapse-all-holes': {
+      expandedHoleIds.clear();
+      renamingHoleId = null;
+      lastHoleListKey = '';
+      updateHudTick();
       break;
     }
     case 'focus-staff': {

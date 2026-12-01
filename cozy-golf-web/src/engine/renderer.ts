@@ -34,7 +34,7 @@ import {
 } from './mapEngine';
 import { BLDG_ANCHOR_X, BLDG_ANCHOR_Y, drawCasinoRouletteWheel } from './proceduralBuildings';
 import { PROP_ANCHOR_Y, proceduralSprites } from './proceduralSprites';
-import { getScreenCurveSign, scaleSkillWithSoftCap } from './simulationEngine';
+import { computeShotCurvePhysics, scaleSkillWithSoftCap } from './simulationEngine';
 import { vfxEngine } from './vfxEngine';
 
 export interface RenderOptions {
@@ -318,6 +318,20 @@ export function renderGame(
   const mapRot = (state.settings?.mapRotation || 0) % 4;
   sortListCache.length = 0;
 
+  const getPathSideAxis = (tx: number, ty: number, tileRot: number): { sx: number; sy: number; benchRot: number } => {
+    const pN = getTile(state, tx, ty - 1)?.terrain === 'path';
+    const pS = getTile(state, tx, ty + 1)?.terrain === 'path';
+    const pW = getTile(state, tx - 1, ty)?.terrain === 'path';
+    const pE = getTile(state, tx + 1, ty)?.terrain === 'path';
+    const ns = pN || pS;
+    const we = pW || pE;
+    if (ns && !we) return { sx: 1, sy: 0, benchRot: 1 };
+    if (we && !ns) return { sx: 0, sy: 1, benchRot: 0 };
+    if ((pN && pE) || (pS && pW)) return { sx: 0.707, sy: 0.707, benchRot: (tileRot & 1) };
+    if ((pN && pW) || (pS && pE)) return { sx: 0.707, sy: -0.707, benchRot: (tileRot & 1) };
+    return (tileRot & 1) === 0 ? { sx: 0, sy: 1, benchRot: 0 } : { sx: 1, sy: 0, benchRot: 1 };
+  };
+
   for (let ty = 0; ty < mh; ty++) {
     for (let tx = 0; tx < mw; tx++) {
       const tile = state.tiles[ty * mw + tx];
@@ -328,16 +342,51 @@ export function renderGame(
       }
       if (tile.prop !== 'none') {
         const prop = tile.prop;
-        sortListCache.push({
-          depth: getIsoDepth(tx + 0.5, ty + 0.5),
-          draw: () => {
-            if (prop.startsWith('bridge')) {
-              drawIsoBridge(ctx, state, tile, cam, w, h, zoom);
-            } else {
-              drawProp(ctx, prop, pos.sx, pos.sy, zoom, mode, opts.timeSec, ((tile.rot ?? 0) + mapRot) & 3, tx * 7 + ty * 13);
-            }
-          },
-        });
+        const propRot = tile.rot ?? 0;
+        const onPath = tile.terrain === 'path' && !prop.startsWith('bridge');
+        const pinfo = PROP_INFO[prop];
+
+        if (onPath && prop === 'bench') {
+          const side = getPathSideAxis(tx, ty, propRot);
+          const benchVar = (side.benchRot + mapRot) & 3;
+          for (const sgn of [-1, 1] as const) {
+            const wx = tx + 0.5 + side.sx * 0.37 * sgn;
+            const wy = ty + 0.5 + side.sy * 0.37 * sgn;
+            const bElev = getInterpolatedElevation(state, wx, wy);
+            const bPos = gridToScreen(wx, wy, bElev, cam, w, h);
+            sortListCache.push({
+              depth: getIsoDepth(wx, wy),
+              draw: () => drawProp(ctx, prop, bPos.sx, bPos.sy, zoom, mode, opts.timeSec, benchVar, tx * 7 + ty * 13),
+            });
+          }
+        } else if (
+          onPath &&
+          (pinfo.isTree || prop === 'lantern' || prop === 'shrub' || prop === 'yardage_marker')
+        ) {
+          const side = getPathSideAxis(tx, ty, propRot);
+          const sideSign = ((tx * 7 + ty * 13 + propRot) & 1) === 0 ? 1 : -1;
+          const mag = pinfo.isTree ? 0.42 : 0.36;
+          const wx = tx + 0.5 + side.sx * mag * sideSign;
+          const wy = ty + 0.5 + side.sy * mag * sideSign;
+          const sElev = getInterpolatedElevation(state, wx, wy);
+          const sPos = gridToScreen(wx, wy, sElev, cam, w, h);
+          sortListCache.push({
+            depth: getIsoDepth(wx, wy),
+            draw: () =>
+              drawProp(ctx, prop, sPos.sx, sPos.sy, zoom, mode, opts.timeSec, (propRot + mapRot) & 3, tx * 7 + ty * 13),
+          });
+        } else {
+          sortListCache.push({
+            depth: getIsoDepth(tx + 0.5, ty + 0.5),
+            draw: () => {
+              if (prop.startsWith('bridge')) {
+                drawIsoBridge(ctx, state, tile, cam, w, h, zoom);
+              } else {
+                drawProp(ctx, prop, pos.sx, pos.sy, zoom, mode, opts.timeSec, (propRot + mapRot) & 3, tx * 7 + ty * 13);
+              }
+            },
+          });
+        }
       }
     }
   }
@@ -1470,12 +1519,14 @@ function drawGolfer(
   mode: AssetMode,
   showBubbles: boolean
 ): void {
+  const isSeated = g.state === 'resting' && g.stateTimer > 0;
   const isWalking =
     g.state === 'walking_to_ball' ||
     g.state === 'walking_to_tee' ||
     g.state === 'entering' ||
     g.state === 'leaving' ||
-    g.state === 'visiting_amenity';
+    g.state === 'visiting_amenity' ||
+    (g.state === 'resting' && g.stateTimer <= 0);
   const isSwinging = g.state === 'swinging';
   const rotAng = g.facing + ((state.settings.mapRotation || 0) * Math.PI) / 2;
   const dir = Math.cos(rotAng) - Math.sin(rotAng) >= 0 ? 1 : -1;
@@ -1594,7 +1645,7 @@ function drawGolfer(
 
     ctx.restore();
   } else {
-    const gy = sy - bob;
+    const gy = sy + (isSeated ? 2.8 * zoom : -bob);
     ctx.save();
     ctx.translate(sx, gy);
     ctx.scale(dir, 1);
@@ -1638,8 +1689,8 @@ function drawGolfer(
       ctx.fillStyle = '#222';
       ctx.fillRect(footX - 1.2 * zoom, 0, 4 * zoom, 0.7 * zoom);
     };
-    drawLeg(-1.6 * zoom, -1.8 * zoom - stride * 0.65);
-    drawLeg(1.6 * zoom, 1.8 * zoom + stride * 0.65);
+    drawLeg(-1.6 * zoom, (isSeated ? 1.8 : -1.8) * zoom - stride * 0.65);
+    drawLeg(1.6 * zoom, (isSeated ? 4.4 : 1.8) * zoom + stride * 0.65);
 
     ctx.fillStyle = '#2c231b';
     ctx.fillRect(-3.6 * zoom, -10.2 * zoom, 7.2 * zoom, 1.4 * zoom);
@@ -2293,50 +2344,106 @@ function drawPlayModeOverlay(
     const dx = pm.aimX - pm.ballX;
     const dy = pm.aimY - pm.ballY;
     const dist = Math.hypot(dx, dy);
-    const perpX = dist > 0.01 ? -dy / dist : 0;
-    const perpY = dist > 0.01 ? dx / dist : 0;
-    const screenSign = getScreenCurveSign(pm.ballX, pm.ballY, pm.aimX, pm.aimY);
-    const curve =
-      pm.shotShape === 'fade_l' ? 1.15 * screenSign : pm.shotShape === 'fade_r' ? -1.15 * screenSign : 0;
-    const peak = club.isPutter
-      ? 0
-      : Math.min(4.8, dist * club.loft * (pm.shotShape === 'loft' ? 0.58 : pm.shotShape === 'punch' ? 0.22 : 0.42));
+    const ballTile = getTile(state, pm.ballX, pm.ballY);
+    const rawLie = ballTile ? (ballTile.terrain === 'deep_rough' ? 0.65 : ballTile.terrain === 'sand' ? 0.72 : 1.0) : 1.0;
+    const pwrMult = 1 + (scaleSkillWithSoftCap(state.playerProfile.skills.power) - 3) * 0.006;
+    const phys = computeShotCurvePhysics({
+      startX: pm.ballX,
+      startY: pm.ballY,
+      targetX: pm.aimX,
+      targetY: pm.aimY,
+      club,
+      shotShape: pm.shotShape,
+      spinSkill: state.playerProfile.skills.spin,
+      powerFactor: 1.0,
+      lieFactor: rawLie,
+      powerMult: pwrMult,
+    });
 
-    // Projected ground-shadow path directly underneath the elevated ball arc
+    const arcColor =
+      pm.shotShape === 'fade_r'
+        ? 'rgba(110, 255, 184, 0.96)'
+        : pm.shotShape === 'fade_l'
+        ? 'rgba(126, 227, 255, 0.96)'
+        : pm.shotShape === 'loft'
+        ? 'rgba(255, 198, 232, 0.94)'
+        : pm.shotShape === 'punch'
+        ? 'rgba(255, 178, 102, 0.94)'
+        : 'rgba(255, 224, 96, 0.94)';
+
+    const segs = 26;
     ctx.save();
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
-    ctx.lineWidth = 2 * cam.zoom;
-    ctx.beginPath();
-    const segs = 22;
-    for (let i = 0; i <= segs; i++) {
-      const t = i / segs;
-      const lat = (Math.sin(t * Math.PI) * 0.14 - Math.sin(t * Math.PI * 2) * 0.1) * curve * dist;
-      const wx = pm.ballX + dx * t + perpX * lat;
-      const wy = pm.ballY + dy * t + perpY * lat;
-      const ge = getInterpolatedElevation(state, wx, wy);
-      const sp = gridToScreen(wx, wy, ge, cam, w, h);
-      if (i === 0) ctx.moveTo(sp.sx, sp.sy);
-      else ctx.lineTo(sp.sx, sp.sy);
-    }
-    ctx.stroke();
+    if (!club.isPutter) {
+      // Projected ground-shadow path directly underneath the exact parabolic flight curve
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.lineWidth = 2 * cam.zoom;
+      ctx.beginPath();
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const lat = 4 * t * (1 - t) * phys.signedBow;
+        const wx = pm.ballX + phys.ux * (phys.carryDist * t) + phys.rx * lat;
+        const wy = pm.ballY + phys.uy * (phys.carryDist * t) + phys.ry * lat;
+        const ge = getInterpolatedElevation(state, wx, wy);
+        const sp = gridToScreen(wx, wy, ge, cam, w, h);
+        if (i === 0) ctx.moveTo(sp.sx, sp.sy);
+        else ctx.lineTo(sp.sx, sp.sy);
+      }
+      ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(255, 224, 96, 0.94)';
-    ctx.lineWidth = 2.6 * cam.zoom;
-    ctx.setLineDash([6 * cam.zoom, 4 * cam.zoom]);
-    ctx.lineDashOffset = -timeSec * 22;
-    ctx.beginPath();
-    for (let i = 0; i <= segs; i++) {
-      const t = i / segs;
-      const lat = (Math.sin(t * Math.PI) * 0.14 - Math.sin(t * Math.PI * 2) * 0.1) * curve * dist;
-      const wx = pm.ballX + dx * t + perpX * lat;
-      const wy = pm.ballY + dy * t + perpY * lat;
-      const wz = 4 * t * (1 - t) * peak;
-      const ge = getInterpolatedElevation(state, wx, wy);
-      const sp = gridToScreen(wx, wy, ge + wz * 1.5, cam, w, h);
-      if (i === 0) ctx.moveTo(sp.sx, sp.sy);
-      else ctx.lineTo(sp.sx, sp.sy);
+      // Exact elevated ball flight trajectory matching launchBall() & stepBalls()
+      ctx.strokeStyle = arcColor;
+      ctx.lineWidth = 2.6 * cam.zoom;
+      ctx.setLineDash([6 * cam.zoom, 4 * cam.zoom]);
+      ctx.lineDashOffset = -timeSec * 22;
+      ctx.beginPath();
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const lat = 4 * t * (1 - t) * phys.signedBow;
+        const wx = pm.ballX + phys.ux * (phys.carryDist * t) + phys.rx * lat;
+        const wy = pm.ballY + phys.uy * (phys.carryDist * t) + phys.ry * lat;
+        const wz = 4 * t * (1 - t) * phys.peakZ;
+        const ge = getInterpolatedElevation(state, wx, wy);
+        const sp = gridToScreen(wx, wy, ge + wz * 1.5, cam, w, h);
+        if (i === 0) ctx.moveTo(sp.sx, sp.sy);
+        else ctx.lineTo(sp.sx, sp.sy);
+      }
+      ctx.stroke();
+
+      // Carry landing ring & rollout tail showing Draw extra run vs Fade soft stop
+      const carryX = pm.ballX + phys.ux * phys.carryDist;
+      const carryY = pm.ballY + phys.uy * phys.carryDist;
+      const cElev = getInterpolatedElevation(state, carryX, carryY);
+      const cPos = gridToScreen(carryX, carryY, cElev, cam, w, h);
+      const endX = pm.ballX + phys.ux * phys.totalDist;
+      const endY = pm.ballY + phys.uy * phys.totalDist;
+      const eElev = getInterpolatedElevation(state, endX, endY);
+      const ePos = gridToScreen(endX, endY, eElev, cam, w, h);
+
+      ctx.setLineDash([]);
+      ctx.strokeStyle = arcColor;
+      ctx.lineWidth = 1.6 * cam.zoom;
+      ctx.beginPath();
+      ctx.ellipse(cPos.sx, cPos.sy, 4.5 * cam.zoom, 2.3 * cam.zoom, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = arcColor;
+      ctx.globalAlpha = 0.65;
+      ctx.setLineDash([3 * cam.zoom, 3 * cam.zoom]);
+      ctx.beginPath();
+      ctx.moveTo(cPos.sx, cPos.sy);
+      ctx.lineTo(ePos.sx, ePos.sy);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.strokeStyle = 'rgba(255, 224, 96, 0.94)';
+      ctx.lineWidth = 2.4 * cam.zoom;
+      ctx.setLineDash([5 * cam.zoom, 4 * cam.zoom]);
+      ctx.lineDashOffset = -timeSec * 18;
+      ctx.beginPath();
+      ctx.moveTo(bPos.sx, bPos.sy);
+      ctx.lineTo(aPos.sx, aPos.sy);
+      ctx.stroke();
     }
-    ctx.stroke();
     ctx.restore();
 
     const accMult = Math.max(0.35, 1.18 - scaleSkillWithSoftCap(state.playerProfile.skills.accuracy) * 0.06);

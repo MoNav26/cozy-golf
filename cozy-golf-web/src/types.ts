@@ -264,6 +264,7 @@ export type GolferState =
   | 'watching_ball'
   | 'walking_to_ball'
   | 'celebrating'
+  | 'resting'
   | 'visiting_amenity'
   | 'leaving';
 
@@ -308,6 +309,10 @@ export interface Golfer {
   facing: number; // radians
   bubble: ThoughtBubble | null;
   targetAmenityId: string | null;
+  restTargetX?: number;
+  restTargetY?: number;
+  restProp?: PropType;
+  restCooldown?: number;
   waypoints?: Array<{ x: number; y: number }>;
   isPlayer?: boolean;
 }
@@ -325,6 +330,9 @@ export interface GolfBall {
   vy: number;
   vz: number;
   spinCurve: number; // lateral curve (fade/draw)
+  curveAx?: number; // world X lateral spin acceleration
+  curveAy?: number; // world Y lateral spin acceleration
+  shotShape?: ShotShape;
   backspin: number;
   oob?: boolean;
   phase: 'flight' | 'rolling' | 'stopped' | 'water' | 'holed';

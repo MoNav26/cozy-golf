@@ -8,7 +8,9 @@ import type {
   GameState,
   GolfBall,
   Golfer,
+  GolferPersonality,
   Hole,
+  PlayModeState,
   PropType,
   StaffMember,
   TerrainType,
@@ -1509,6 +1511,967 @@ function drawHoleLines(
   }
 }
 
+const shadeHexCache = new Map<string, string>();
+function shadeHex(hex: string, pct: number): string {
+  const key = `${hex}_${pct}`;
+  const hit = shadeHexCache.get(key);
+  if (hit) return hit;
+  const clean = hex.startsWith('#') ? hex.slice(1) : hex;
+  if (clean.length !== 6) return hex;
+  const num = parseInt(clean, 16);
+  if (Number.isNaN(num)) return hex;
+  const clampByte = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  const factor = pct >= 0 ? pct : 1 + pct;
+  const r = pct >= 0 ? clampByte(((num >> 16) & 255) + (255 - ((num >> 16) & 255)) * factor) : clampByte(((num >> 16) & 255) * factor);
+  const g = pct >= 0 ? clampByte(((num >> 8) & 255) + (255 - ((num >> 8) & 255)) * factor) : clampByte(((num >> 8) & 255) * factor);
+  const b = pct >= 0 ? clampByte((num & 255) + (255 - (num & 255)) * factor) : clampByte((num & 255) * factor);
+  const res = `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+  if (shadeHexCache.size < 400) shadeHexCache.set(key, res);
+  return res;
+}
+
+function hashId(str: string): number {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) {
+    h = (h * 31 + str.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+const smoothstep = (t: number) => {
+  const x = clamp01(t);
+  return x * x * (3 - 2 * x);
+};
+const lerpNum = (a: number, b: number, t: number) => a + (b - a) * t;
+
+interface GolferCharacterSpec {
+  id: string;
+  name: string;
+  gender: 'male' | 'female';
+  personality: GolferPersonality;
+  shirtColor: string;
+  pantsColor: string;
+  skinColor: string;
+  hatColor: string;
+  isPlayerHero?: boolean;
+}
+
+interface GolferPose {
+  bodyY: number; // px (scaled by zoom or unscaled * zoom inside draw)
+  torsoLean: number;
+  torsoTwist: number;
+  headPitch: number;
+  headTurn: number;
+  backFootX: number;
+  backFootY: number;
+  backKneeX: number;
+  backKneeY: number;
+  backToeLift: number;
+  frontFootX: number;
+  frontFootY: number;
+  frontKneeX: number;
+  frontKneeY: number;
+  frontToeLift: number;
+  frontArmAng: number;
+  frontElbowBend: number;
+  backArmAng: number;
+  backElbowBend: number;
+  twoHandGrip: boolean;
+  clubMode: 'grip' | 'carry_trail' | 'in_bag' | 'raise_celebrate';
+  clubAng: number;
+  clubType: 'wood' | 'iron' | 'wedge' | 'putter';
+  bagMode: 'shoulder' | 'ground_stand' | 'none';
+  sway: number;
+  swingBlur?: { radius: number; startAng: number; endAng: number; alpha: number; perfect?: boolean };
+  celebrateSparkles?: number;
+}
+
+function drawSpokedWheel(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  angle: number,
+  zoom: number,
+  rimColor = '#dce3de',
+  spokes = 5
+): void {
+  ctx.fillStyle = '#191e1c';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#323a36';
+  ctx.lineWidth = Math.max(0.65, 0.75 * zoom);
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.82, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = rimColor;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.56, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#48524d';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.45, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (r >= 2.2 * zoom) {
+    ctx.strokeStyle = rimColor;
+    ctx.lineWidth = Math.max(0.65, 0.78 * zoom);
+    ctx.beginPath();
+    for (let i = 0; i < spokes; i++) {
+      const a = angle + (i * Math.PI * 2) / spokes;
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(a) * r * 0.48, cy + Math.sin(a) * r * 0.48);
+    }
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = '#eef4f0';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.19, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawVehicleLights(
+  ctx: CanvasRenderingContext2D,
+  fx: number,
+  fy: number,
+  rx: number,
+  ry: number,
+  zoom: number,
+  tod: number,
+  coneLen = 16
+): void {
+  const dusk = tod > 0.65 ? Math.min(1, (tod - 0.65) / 0.25) : 0;
+  if (dusk > 0.03) {
+    const reach = coneLen * zoom * (0.65 + 0.55 * dusk);
+    const spreadTop = (3.4 + 2.6 * dusk) * zoom;
+    const spreadBot = (2.8 + 2.4 * dusk) * zoom;
+    const g = ctx.createLinearGradient(fx, fy, fx + reach, fy);
+    g.addColorStop(0, `rgba(255, 244, 178, ${(0.08 + dusk * 0.34).toFixed(3)})`);
+    g.addColorStop(1, 'rgba(255, 232, 140, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(fx, fy - 1.2 * zoom);
+    ctx.lineTo(fx + reach, fy - spreadTop);
+    ctx.lineTo(fx + reach, fy + spreadBot);
+    ctx.lineTo(fx, fy + 1.2 * zoom);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#75807a';
+  ctx.beginPath();
+  ctx.ellipse(fx, fy, 1.45 * zoom, 1.85 * zoom, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = dusk > 0.15 ? '#fff8cc' : '#fff2ad';
+  ctx.beginPath();
+  ctx.ellipse(fx + 0.25 * zoom, fy, 1.05 * zoom, 1.45 * zoom, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (dusk > 0.08) {
+    ctx.fillStyle = `rgba(255, 236, 145, ${(0.12 + dusk * 0.32).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(fx + 0.5 * zoom, fy, (2.4 + dusk * 3.0) * zoom, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#382020';
+  ctx.fillRect(rx - 0.8 * zoom, ry - 1.3 * zoom, 1.4 * zoom, 2.6 * zoom);
+  ctx.fillStyle = dusk > 0.1 ? '#ff4444' : '#bd2828';
+  ctx.fillRect(rx - 0.55 * zoom, ry - 0.9 * zoom, 1.0 * zoom, 1.8 * zoom);
+  if (dusk > 0.08) {
+    ctx.fillStyle = `rgba(255, 58, 58, ${(0.1 + dusk * 0.36).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(rx - 0.5 * zoom, ry, (2.0 + dusk * 2.6) * zoom, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawMotionPuffs(
+  ctx: CanvasRenderingContext2D,
+  ox: number,
+  oy: number,
+  phase: number,
+  zoom: number,
+  colorRgb = '234, 226, 204',
+  count = 3
+): void {
+  for (let i = 0; i < count; i++) {
+    const t = ((phase + i / count) % 1 + 1) % 1;
+    const px = ox - t * 11.2 * zoom;
+    const py = oy - Math.sin(t * Math.PI * 0.85) * 2.6 * zoom - t * 1.6 * zoom;
+    const pr = (1.05 + t * 2.1) * zoom;
+    const alpha = (1 - t) * (1 - t) * 0.4;
+    ctx.fillStyle = `rgba(${colorRgb}, ${alpha.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+const HAIR_PALETTE = ['#2b1e16', '#5a3822', '#8f5b2e', '#d6a656', '#3d261a', '#b55233', '#7a7f86'];
+const BAG_COLORS: Record<GolferPersonality, string> = {
+  Pro: '#1c2633',
+  Wealthy: '#4b2630',
+  Celebrity: '#2e1f3d',
+  Critic: '#2f3a32',
+  Architect: '#5e4328',
+  Weekend: '#25382e',
+};
+
+function getGolferTraits(spec: GolferCharacterSpec) {
+  const h = hashId(spec.name || spec.id);
+  const hairColor = HAIR_PALETTE[h % HAIR_PALETTE.length];
+  const femaleStyle = spec.personality === 'Wealthy' ? 1 : h % 3;
+  const wearsSkirt = spec.gender === 'female' && (spec.personality !== 'Architect' || (h & 1) === 0);
+  const bagColor = spec.isPlayerHero ? '#1a4f30' : BAG_COLORS[spec.personality] || '#25382e';
+  const coverColor = spec.isPlayerHero
+    ? '#c93838'
+    : spec.personality === 'Wealthy'
+    ? '#d4a33b'
+    : spec.shirtColor;
+  return { h, hairColor, femaleStyle, wearsSkirt, bagColor, coverColor };
+}
+
+function drawGolfBag(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  zoom: number,
+  bagColor: string,
+  accentColor: string,
+  isStand: boolean,
+  isArchitect: boolean,
+  hasTowel: boolean,
+  sway: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+
+  if (isStand) {
+    // Tripod aluminum stand legs planted cleanly on ground (x,y is base center when stand)
+    ctx.strokeStyle = '#c8d2d8';
+    ctx.lineWidth = Math.max(0.9, 1.15 * zoom);
+    ctx.beginPath();
+    ctx.moveTo(-1.2 * zoom, -9.5 * zoom);
+    ctx.lineTo(-4.4 * zoom, 0);
+    ctx.moveTo(0.8 * zoom, -9.5 * zoom);
+    ctx.lineTo(3.2 * zoom, 0);
+    ctx.stroke();
+    ctx.translate(0, -6.2 * zoom);
+    ctx.rotate(-0.22);
+  } else {
+    ctx.rotate(angle);
+  }
+
+  // Clubs peeking from divider collar
+  ctx.strokeStyle = '#dde5ea';
+  ctx.lineWidth = Math.max(0.85, 0.95 * zoom);
+  ctx.beginPath();
+  ctx.moveTo(-1.4 * zoom, -5.2 * zoom);
+  ctx.lineTo(-2.7 * zoom, -11.4 * zoom);
+  ctx.moveTo(0.0, -5.2 * zoom);
+  ctx.lineTo(-0.3 * zoom, -10.5 * zoom);
+  ctx.moveTo(1.3 * zoom, -5.2 * zoom);
+  ctx.lineTo(2.1 * zoom, -9.6 * zoom);
+  ctx.stroke();
+
+  // Driver headcover sock + iron blades
+  ctx.fillStyle = accentColor;
+  ctx.beginPath();
+  ctx.ellipse(-2.8 * zoom, -11.4 * zoom, 1.65 * zoom, 1.25 * zoom, -0.35, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(-3.5 * zoom, -12.3 * zoom, 0.55 * zoom, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#cfd8df';
+  ctx.fillRect(-0.8 * zoom, -10.9 * zoom, 1.7 * zoom, 0.75 * zoom);
+  ctx.fillRect(1.5 * zoom, -10.0 * zoom, 1.6 * zoom, 0.75 * zoom);
+
+  // Architect blueprint roll sticking out of bag
+  if (isArchitect) {
+    ctx.save();
+    ctx.translate(1.4 * zoom, -8.5 * zoom);
+    ctx.rotate(0.28);
+    ctx.fillStyle = '#eef8fc';
+    ctx.fillRect(-0.9 * zoom, -3.6 * zoom, 1.9 * zoom, 6.2 * zoom);
+    ctx.fillStyle = '#2b82c9';
+    ctx.fillRect(-0.9 * zoom, -3.4 * zoom, 1.9 * zoom, 0.9 * zoom);
+    ctx.fillRect(-0.9 * zoom, -0.5 * zoom, 1.9 * zoom, 0.55 * zoom);
+    ctx.restore();
+  }
+
+  // Main bag body + shade
+  ctx.fillStyle = bagColor;
+  ctx.beginPath();
+  ctx.roundRect(-2.5 * zoom, -5.2 * zoom, 5.0 * zoom, 11.4 * zoom, 1.6 * zoom);
+  ctx.fill();
+  ctx.fillStyle = shadeHex(bagColor, -0.25);
+  ctx.fillRect(-2.5 * zoom, -4.6 * zoom, 1.7 * zoom, 10.2 * zoom);
+
+  // Side ball pocket & divider cuff
+  ctx.fillStyle = shadeHex(bagColor, 0.14);
+  ctx.beginPath();
+  ctx.roundRect(0.9 * zoom, -0.6 * zoom, 1.8 * zoom, 5.2 * zoom, 0.7 * zoom);
+  ctx.fill();
+  ctx.fillStyle = '#181c20';
+  ctx.fillRect(-2.6 * zoom, -5.5 * zoom, 5.2 * zoom, 1.2 * zoom);
+  ctx.fillStyle = '#f0cf6b';
+  ctx.fillRect(-2.4 * zoom, -1.8 * zoom, 4.8 * zoom, 1.1 * zoom);
+
+  // Draped caddie/player towel
+  if (hasTowel) {
+    ctx.save();
+    ctx.translate(-2.4 * zoom, -3.5 * zoom);
+    ctx.rotate(sway * 0.45);
+    ctx.fillStyle = '#f7f4e8';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-1.5 * zoom, 4.6 * zoom);
+    ctx.lineTo(0.4 * zoom, 4.8 * zoom);
+    ctx.lineTo(0.7 * zoom, 0.4 * zoom);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#245938';
+    ctx.fillRect(-1.3 * zoom, 3.6 * zoom, 1.6 * zoom, 0.65 * zoom);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function drawGolferHead(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  zoom: number,
+  spec: GolferCharacterSpec,
+  sway: number,
+  headTurn: number,
+  showMid: boolean,
+  showFine: boolean,
+  inCart = false
+): void {
+  const { hairColor, femaleStyle, h } = getGolferTraits(spec);
+  const lookShift = headTurn * 0.65 * zoom;
+
+  // Back hair & female ponytail behind head
+  if (spec.gender === 'female') {
+    if (femaleStyle !== 1) {
+      ctx.save();
+      ctx.translate(cx - r * 0.72, cy - r * 0.08);
+      const ponySway = sway * 0.55;
+      ctx.fillStyle = hairColor;
+      ctx.beginPath();
+      ctx.moveTo(0, -0.4 * zoom);
+      ctx.quadraticCurveTo(-2.8 * zoom + ponySway, 1.4 * zoom, -2.5 * zoom + ponySway * 1.4, 4.4 * zoom);
+      ctx.quadraticCurveTo(-0.5 * zoom + ponySway * 0.8, 3.2 * zoom, 0.4 * zoom, 0.8 * zoom);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = spec.shirtColor;
+      ctx.beginPath();
+      ctx.arc(-0.1 * zoom, 0, 0.8 * zoom, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.fillStyle = hairColor;
+      ctx.beginPath();
+      ctx.arc(cx - 0.5 * zoom, cy + 0.6 * zoom, r * 1.02, 0.1 * Math.PI, 1.15 * Math.PI);
+      ctx.fill();
+    }
+  } else {
+    ctx.fillStyle = hairColor;
+    ctx.beginPath();
+    ctx.arc(cx - 0.4 * zoom, cy + 0.2 * zoom, r * 0.98, Math.PI * 0.72, Math.PI * 1.32);
+    ctx.fill();
+  }
+
+  // Head skin + jaw shade + ear
+  ctx.fillStyle = spec.skinColor;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(110, 55, 30, 0.15)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, Math.PI * 0.45, Math.PI * 1.15);
+  ctx.fill();
+
+  if (showFine) {
+    ctx.fillStyle = shadeHex(spec.skinColor, -0.1);
+    ctx.beginPath();
+    ctx.arc(cx - r * 0.48, cy + 0.25 * zoom, 0.75 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Facial eye/blush hints or sunglasses/spectacles
+  if (spec.personality === 'Celebrity' || spec.personality === 'Wealthy') {
+    ctx.fillStyle = spec.personality === 'Celebrity' ? '#1c1824' : '#2b1e16';
+    ctx.fillRect(cx + 0.6 * zoom + lookShift, cy - 0.75 * zoom, 2.3 * zoom, 1.15 * zoom);
+    if (spec.personality === 'Celebrity' && showMid) {
+      ctx.strokeStyle = '#e8c052';
+      ctx.lineWidth = 0.55 * zoom;
+      ctx.strokeRect(cx + 0.6 * zoom + lookShift, cy - 0.75 * zoom, 2.3 * zoom, 1.15 * zoom);
+    }
+    if (showFine) {
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.fillRect(cx + 1.0 * zoom + lookShift, cy - 0.55 * zoom, 0.8 * zoom, 0.35 * zoom);
+    }
+  } else if (showFine) {
+    ctx.fillStyle = '#1f1c18';
+    ctx.beginPath();
+    ctx.arc(cx + 1.8 * zoom + lookShift, cy - 0.25 * zoom, 0.48 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+    if (spec.personality === 'Critic') {
+      ctx.strokeStyle = '#332f2a';
+      ctx.lineWidth = 0.45 * zoom;
+      ctx.beginPath();
+      ctx.arc(cx + 1.75 * zoom + lookShift, cy - 0.25 * zoom, 0.9 * zoom, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (spec.gender === 'female') {
+      ctx.fillStyle = 'rgba(235, 118, 102, 0.22)';
+      ctx.beginPath();
+      ctx.arc(cx + 1.4 * zoom + lookShift, cy + 0.85 * zoom, 0.75 * zoom, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Headwear by personality & gender
+  if (spec.personality === 'Critic' && !inCart) {
+    // Classic wool beret
+    ctx.save();
+    ctx.translate(cx - 0.3 * zoom, cy - r * 0.78);
+    ctx.rotate(-0.18);
+    ctx.fillStyle = spec.hatColor;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 1.18, r * 0.54, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = shadeHex(spec.hatColor, -0.25);
+    ctx.fillRect(-0.35 * zoom, -r * 0.65, 0.7 * zoom, 0.8 * zoom);
+    ctx.restore();
+  } else if (spec.personality === 'Wealthy' && spec.gender === 'female') {
+    // Wide-brimmed straw sunhat
+    ctx.fillStyle = '#ecd59c';
+    ctx.beginPath();
+    ctx.ellipse(cx + 0.1 * zoom, cy - r * 0.45, r * 1.58, r * 0.4, 0.04, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy - r * 0.45, r * 0.9, Math.PI, 0);
+    ctx.fill();
+    ctx.fillStyle = spec.shirtColor;
+    ctx.fillRect(cx - r * 0.88, cy - r * 0.62, r * 1.76, 0.8 * zoom);
+  } else if (spec.personality === 'Celebrity') {
+    // Open-top star visor showing hair crown
+    ctx.fillStyle = hairColor;
+    ctx.beginPath();
+    ctx.arc(cx - 0.1 * zoom, cy - r * 0.22, r * 0.98, Math.PI * 1.05, Math.PI * -0.05);
+    ctx.fill();
+    ctx.fillStyle = spec.hatColor;
+    ctx.fillRect(cx - r * 0.98, cy - r * 0.52, r * 1.96, 1.35 * zoom);
+    ctx.beginPath();
+    ctx.ellipse(cx + r * 0.72, cy - r * 0.24, r * 0.88, 0.9 * zoom, 0.08, 0, Math.PI * 2);
+    ctx.fill();
+    if (showMid) {
+      ctx.fillStyle = '#ffd84d';
+      ctx.beginPath();
+      ctx.arc(cx + r * 0.42, cy - r * 0.4, 0.65 * zoom, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (spec.personality === 'Architect' || (spec.personality === 'Wealthy' && spec.gender === 'male')) {
+    // Neat tweed / country-club flat cap
+    ctx.fillStyle = spec.hatColor;
+    ctx.beginPath();
+    ctx.ellipse(cx - 0.2 * zoom, cy - r * 0.62, r * 1.12, r * 0.52, -0.08, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = shadeHex(spec.hatColor, -0.2);
+    ctx.beginPath();
+    ctx.ellipse(cx + r * 0.74, cy - r * 0.36, r * 0.68, 0.78 * zoom, 0.06, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Tour / Classic Baseball Cap (Weekend 1-in-3 can flip cap backwards)
+    const capBack = !spec.isPlayerHero && spec.personality === 'Weekend' && h % 3 === 0 && !inCart;
+    const hatTopY = cy - r * 0.26;
+    ctx.fillStyle = spec.hatColor;
+    ctx.beginPath();
+    ctx.arc(cx - 0.1 * zoom, hatTopY, r * 1.04, Math.PI * 0.96, Math.PI * 0.04);
+    ctx.fill();
+    ctx.fillStyle = shadeHex(spec.hatColor, 0.14);
+    ctx.beginPath();
+    ctx.arc(cx + 0.3 * zoom, hatTopY - 0.8 * zoom, r * 0.58, Math.PI * 1.1, Math.PI * -0.15);
+    ctx.fill();
+    ctx.fillStyle = spec.hatColor;
+    ctx.beginPath();
+    ctx.ellipse(cx + (capBack ? -r * 0.72 : r * 0.74), hatTopY + 0.25 * zoom, r * 0.82, 0.85 * zoom, capBack ? -0.08 : 0.08, 0, Math.PI * 2);
+    ctx.fill();
+    if ((spec.personality === 'Pro' || spec.isPlayerHero) && showMid && !capBack) {
+      ctx.fillStyle = spec.isPlayerHero ? '#f0cf6b' : '#ffffff';
+      ctx.fillRect(cx + r * 0.28, hatTopY - r * 0.62, 1.3 * zoom, 0.95 * zoom);
+    }
+  }
+}
+
+function drawGolferCharacter(
+  ctx: CanvasRenderingContext2D,
+  spec: GolferCharacterSpec,
+  pose: GolferPose,
+  zoom: number
+): void {
+  const showMid = zoom >= 0.68;
+  const showFine = zoom >= 1.05;
+  const { wearsSkirt, bagColor, coverColor } = getGolferTraits(spec);
+  const by = pose.bodyY;
+
+  if (pose.bagMode === 'ground_stand') {
+    drawGolfBag(
+      ctx,
+      -9.8 * zoom,
+      0.4 * zoom,
+      0,
+      zoom,
+      bagColor,
+      coverColor,
+      true,
+      spec.personality === 'Architect',
+      spec.personality === 'Pro' || spec.personality === 'Wealthy' || Boolean(spec.isPlayerHero),
+      pose.sway
+    );
+  } else if (pose.bagMode === 'shoulder') {
+    drawGolfBag(
+      ctx,
+      -3.8 * zoom,
+      by - 12.6 * zoom,
+      -0.25 + pose.sway * 0.08,
+      zoom,
+      bagColor,
+      coverColor,
+      false,
+      spec.personality === 'Architect',
+      spec.personality === 'Pro' || Boolean(spec.isPlayerHero),
+      pose.sway
+    );
+  }
+
+  const drawLimb = (x0: number, y0: number, x1: number, y1: number, x2: number, y2: number, color: string, w1: number, w2: number) => {
+    ctx.strokeStyle = color;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = w1;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+    ctx.lineWidth = w2;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  };
+
+  const drawFootwear = (fx: number, fy: number, toeLift: number, isBack: boolean) => {
+    const shoeBase =
+      spec.personality === 'Critic' || (spec.personality === 'Wealthy' && spec.gender === 'male')
+        ? '#5c3b22'
+        : '#f7f6f0';
+    const bodyCol = isBack ? shadeHex(shoeBase, -0.18) : shoeBase;
+    ctx.save();
+    ctx.translate(fx, fy);
+    if (toeLift > 0.05) ctx.rotate(-toeLift * 0.35);
+    ctx.fillStyle = bodyCol;
+    ctx.beginPath();
+    ctx.roundRect(-1.4 * zoom, -1.55 * zoom, 4.1 * zoom, 1.35 * zoom, 0.6 * zoom);
+    ctx.fill();
+    if (showMid) {
+      ctx.fillStyle = spec.isPlayerHero ? '#1b6e3f' : isBack ? shadeHex(spec.shirtColor, -0.2) : '#2c353d';
+      ctx.fillRect(-0.2 * zoom, -1.45 * zoom, 1.6 * zoom, 0.95 * zoom);
+    }
+    ctx.fillStyle = '#202629';
+    ctx.fillRect(-1.4 * zoom, -0.35 * zoom, 4.2 * zoom, 0.72 * zoom);
+    if (showFine && toeLift > 0.2) {
+      ctx.fillStyle = '#d4dce0';
+      ctx.fillRect(-1.0 * zoom, 0.25 * zoom, 0.55 * zoom, 0.45 * zoom);
+      ctx.fillRect(0.5 * zoom, 0.25 * zoom, 0.55 * zoom, 0.45 * zoom);
+      ctx.fillRect(1.9 * zoom, 0.25 * zoom, 0.55 * zoom, 0.45 * zoom);
+    }
+    ctx.restore();
+  };
+
+  // Upper body kinematics
+  const leanX = Math.sin(pose.torsoLean) * 8.4 * zoom;
+  const torsoTopY = by - (spec.gender === 'female' ? 18.0 : 18.5) * zoom;
+  const hipY = by - 9.8 * zoom;
+
+  const shBackX = (-2.6 + pose.torsoTwist * 1.6) * zoom + leanX * 0.75;
+  const shBackY = torsoTopY + 1.8 * zoom;
+  const shFrontX = (2.5 - pose.torsoTwist * 1.1) * zoom + leanX * 0.75;
+  const shFrontY = torsoTopY + 1.8 * zoom;
+
+  const solveArm = (sx: number, sy: number, ang: number, bend: number) => {
+    const upperL = 3.2 * zoom;
+    const foreL = 3.1 * zoom;
+    const ex = sx + Math.cos(ang) * upperL;
+    const ey = sy + Math.sin(ang) * upperL;
+    const fa = ang + bend;
+    const hx = ex + Math.cos(fa) * foreL;
+    const hy = ey + Math.sin(fa) * foreL;
+    return { ex, ey, hx, hy };
+  };
+
+  const frontArm = solveArm(shFrontX, shFrontY, pose.frontArmAng, pose.frontElbowBend);
+  const backArm = pose.twoHandGrip
+    ? solveArm(shBackX, shBackY, Math.atan2(frontArm.hy - shBackY, frontArm.hx - shBackX) - 0.12, 0.16)
+    : solveArm(shBackX, shBackY, pose.backArmAng, pose.backElbowBend);
+
+  // Back arm behind torso (when not wrapping front in twoHandGrip)
+  if (!pose.twoHandGrip) {
+    drawLimb(
+      shBackX,
+      shBackY,
+      backArm.ex,
+      backArm.ey,
+      backArm.hx,
+      backArm.hy,
+      shadeHex(spec.skinColor, -0.16),
+      2.0 * zoom,
+      1.75 * zoom
+    );
+    ctx.strokeStyle = shadeHex(spec.shirtColor, -0.22);
+    ctx.lineWidth = 2.4 * zoom;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(shBackX, shBackY);
+    ctx.lineTo((shBackX + backArm.ex) * 0.5, (shBackY + backArm.ey) * 0.5);
+    ctx.stroke();
+  }
+
+  // Legs (back then front)
+  const legW = (spec.gender === 'female' ? 2.4 : 2.8) * zoom;
+  const calfW = (spec.gender === 'female' ? 2.0 : 2.3) * zoom;
+  const backLegCol = wearsSkirt ? shadeHex(spec.skinColor, -0.16) : shadeHex(spec.pantsColor, -0.2);
+  const frontLegCol = wearsSkirt ? spec.skinColor : spec.pantsColor;
+
+  drawLimb(
+    -1.5 * zoom,
+    hipY,
+    pose.backKneeX * zoom,
+    by + pose.backKneeY * zoom,
+    pose.backFootX * zoom,
+    by + (pose.backFootY - 1.1) * zoom,
+    backLegCol,
+    legW,
+    calfW
+  );
+  if (wearsSkirt) {
+    ctx.strokeStyle = '#f2f0e6';
+    ctx.lineWidth = calfW * 1.05;
+    ctx.beginPath();
+    ctx.moveTo(pose.backFootX * zoom, by + (pose.backFootY - 2.3) * zoom);
+    ctx.lineTo(pose.backFootX * zoom, by + (pose.backFootY - 1.1) * zoom);
+    ctx.stroke();
+  }
+  drawFootwear(pose.backFootX * zoom, by + pose.backFootY * zoom, pose.backToeLift, true);
+
+  drawLimb(
+    1.5 * zoom,
+    hipY,
+    pose.frontKneeX * zoom,
+    by + pose.frontKneeY * zoom,
+    pose.frontFootX * zoom,
+    by + (pose.frontFootY - 1.1) * zoom,
+    frontLegCol,
+    legW,
+    calfW
+  );
+  if (wearsSkirt) {
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = calfW * 1.05;
+    ctx.beginPath();
+    ctx.moveTo(pose.frontFootX * zoom, by + (pose.frontFootY - 2.3) * zoom);
+    ctx.lineTo(pose.frontFootX * zoom, by + (pose.frontFootY - 1.1) * zoom);
+    ctx.stroke();
+  } else if (showMid) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 0.75 * zoom;
+    ctx.beginPath();
+    ctx.moveTo(1.9 * zoom, hipY + 0.6 * zoom);
+    ctx.lineTo(pose.frontKneeX * zoom + 0.5 * zoom, by + pose.frontKneeY * zoom);
+    ctx.stroke();
+  }
+  drawFootwear(pose.frontFootX * zoom, by + pose.frontFootY * zoom, pose.frontToeLift, false);
+
+  // Female pleated skort / skirt over hips
+  if (wearsSkirt) {
+    const skColor = spec.pantsColor;
+    ctx.fillStyle = skColor;
+    ctx.beginPath();
+    ctx.moveTo(-3.2 * zoom + leanX * 0.2, by - 10.6 * zoom);
+    ctx.lineTo(3.2 * zoom + leanX * 0.2, by - 10.6 * zoom);
+    ctx.lineTo(4.3 * zoom, by - 6.3 * zoom);
+    ctx.lineTo(-4.3 * zoom, by - 6.3 * zoom);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = shadeHex(skColor, -0.2);
+    ctx.fillRect(-4.1 * zoom, by - 7.1 * zoom, 2.8 * zoom, 0.8 * zoom);
+    if (showMid) {
+      ctx.strokeStyle = shadeHex(skColor, -0.28);
+      ctx.lineWidth = 0.7 * zoom;
+      ctx.beginPath();
+      ctx.moveTo(-1.1 * zoom, by - 10.2 * zoom);
+      ctx.lineTo(-1.5 * zoom, by - 6.5 * zoom);
+      ctx.moveTo(1.2 * zoom, by - 10.2 * zoom);
+      ctx.lineTo(1.6 * zoom, by - 6.5 * zoom);
+      ctx.stroke();
+    }
+  }
+
+  // Torso silhouette + 3-tone shading
+  const topHalfW = (spec.gender === 'female' ? 3.8 : 4.5) * zoom;
+  const waistHalfW = (spec.gender === 'female' ? 3.0 : 3.5) * zoom;
+  const untuck = spec.personality === 'Weekend' && !spec.isPlayerHero ? 0.8 * zoom : 0;
+
+  ctx.fillStyle = spec.shirtColor;
+  ctx.beginPath();
+  ctx.moveTo(-topHalfW + leanX, torsoTopY + 1.2 * zoom);
+  ctx.quadraticCurveTo(leanX, torsoTopY - 0.6 * zoom, topHalfW + leanX, torsoTopY + 1.2 * zoom);
+  ctx.lineTo(waistHalfW, hipY + untuck);
+  ctx.lineTo(-waistHalfW, hipY + untuck);
+  ctx.closePath();
+  ctx.fill();
+
+  // Shading strip shifted subtly by torsoTwist
+  const shadeW = clamp01(0.36 - pose.torsoTwist * 0.16) * (topHalfW * 2);
+  ctx.fillStyle = shadeHex(spec.shirtColor, -0.22);
+  ctx.beginPath();
+  ctx.moveTo(-topHalfW + leanX, torsoTopY + 1.0 * zoom);
+  ctx.lineTo(-topHalfW + leanX + shadeW, torsoTopY + 0.6 * zoom);
+  ctx.lineTo(-waistHalfW + shadeW * 0.85, hipY + untuck);
+  ctx.lineTo(-waistHalfW, hipY + untuck);
+  ctx.closePath();
+  ctx.fill();
+
+  // Sunlit front highlight rim
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+  ctx.lineWidth = 0.9 * zoom;
+  ctx.beginPath();
+  ctx.moveTo(topHalfW * 0.35 + leanX, torsoTopY + 0.6 * zoom);
+  ctx.lineTo(topHalfW + leanX, torsoTopY + 1.4 * zoom);
+  ctx.stroke();
+
+  // Personality torso details
+  if (spec.personality === 'Weekend' && !spec.isPlayerHero) {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.fillRect(-waistHalfW + 0.2 * zoom, torsoTopY + 3.2 * zoom, waistHalfW * 2 - 0.4 * zoom, 1.5 * zoom);
+  } else if (spec.personality === 'Critic') {
+    ctx.fillStyle = 'rgba(20, 26, 22, 0.22)';
+    ctx.beginPath();
+    ctx.roundRect(-waistHalfW + 0.4 * zoom, torsoTopY + 2.2 * zoom, waistHalfW * 2 - 0.8 * zoom, 5.8 * zoom, 1.0 * zoom);
+    ctx.fill();
+  } else if (spec.personality === 'Wealthy') {
+    // Knotted preppy sweater draped over shoulders
+    const swCol = spec.shirtColor === '#ffffff' || spec.shirtColor === '#f0cf6b' ? '#245938' : '#f5eed8';
+    ctx.strokeStyle = swCol;
+    ctx.lineWidth = 1.9 * zoom;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-topHalfW * 0.78 + leanX, torsoTopY + 1.0 * zoom);
+    ctx.quadraticCurveTo(0.8 * zoom + leanX, torsoTopY + 4.0 * zoom, topHalfW * 0.65 + leanX, torsoTopY + 1.2 * zoom);
+    ctx.stroke();
+    ctx.fillStyle = swCol;
+    ctx.fillRect(0.2 * zoom + leanX * 0.6, torsoTopY + 3.2 * zoom, 1.3 * zoom, 2.6 * zoom);
+    ctx.fillRect(1.8 * zoom + leanX * 0.6, torsoTopY + 3.0 * zoom, 1.2 * zoom, 2.3 * zoom);
+  } else if ((spec.personality === 'Pro' || spec.isPlayerHero) && showMid) {
+    ctx.fillStyle = spec.isPlayerHero ? '#f0cf6b' : 'rgba(255,255,255,0.65)';
+    ctx.fillRect(1.2 * zoom + leanX * 0.6, torsoTopY + 2.9 * zoom, 1.15 * zoom, 1.15 * zoom);
+  }
+
+  // Collar & placket + Critic bowtie
+  ctx.fillStyle = spec.isPlayerHero ? '#f0cf6b' : '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(-1.3 * zoom + leanX, torsoTopY + 0.1 * zoom);
+  ctx.lineTo(0.8 * zoom + leanX * 0.9, torsoTopY + 2.2 * zoom);
+  ctx.lineTo(2.4 * zoom + leanX, torsoTopY + 0.1 * zoom);
+  ctx.closePath();
+  ctx.fill();
+
+  if (spec.personality === 'Critic') {
+    ctx.fillStyle = '#c43242';
+    ctx.beginPath();
+    ctx.moveTo(-0.3 * zoom + leanX, torsoTopY + 0.4 * zoom);
+    ctx.lineTo(1.0 * zoom + leanX, torsoTopY + 1.1 * zoom);
+    ctx.lineTo(-0.3 * zoom + leanX, torsoTopY + 1.8 * zoom);
+    ctx.moveTo(2.3 * zoom + leanX, torsoTopY + 0.4 * zoom);
+    ctx.lineTo(1.0 * zoom + leanX, torsoTopY + 1.1 * zoom);
+    ctx.lineTo(2.3 * zoom + leanX, torsoTopY + 1.8 * zoom);
+    ctx.fill();
+  }
+
+  // Belt & buckle
+  if (untuck === 0) {
+    ctx.fillStyle = spec.personality === 'Pro' || spec.personality === 'Celebrity' || spec.isPlayerHero ? '#f5f2ea' : '#2c231b';
+    ctx.fillRect(-waistHalfW, hipY - 0.8 * zoom, waistHalfW * 2, 1.25 * zoom);
+    if (showMid) {
+      ctx.fillStyle = '#f0cf6b';
+      ctx.fillRect(0.2 * zoom, hipY - 0.75 * zoom, 1.15 * zoom, 1.15 * zoom);
+    }
+  }
+
+  // Neck + Head
+  ctx.fillStyle = shadeHex(spec.skinColor, -0.1);
+  ctx.fillRect(-0.5 * zoom + leanX * 0.95, torsoTopY - 1.6 * zoom, 1.9 * zoom, 2.0 * zoom);
+
+  const headX = 0.45 * zoom + leanX * 1.05;
+  const headY = torsoTopY - (spec.gender === 'female' ? 3.25 : 3.45) * zoom + Math.sin(pose.headPitch) * 0.6 * zoom;
+  const headR = (spec.gender === 'female' ? 3.25 : 3.48) * zoom;
+  drawGolferHead(ctx, headX, headY, headR, zoom, spec, pose.sway, pose.headTurn, showMid, showFine, false);
+
+  // Swing motion-blur arc behind club impact
+  if (pose.swingBlur && pose.swingBlur.alpha > 0.02) {
+    const { radius, startAng, endAng, alpha, perfect } = pose.swingBlur;
+    const a0 = Math.min(startAng, endAng);
+    const a1 = Math.max(startAng, endAng);
+    ctx.strokeStyle = perfect
+      ? `rgba(255, 224, 92, ${alpha.toFixed(3)})`
+      : `rgba(255, 246, 175, ${(alpha * 0.85).toFixed(3)})`;
+    ctx.lineWidth = 3.5 * zoom;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(shFrontX, shFrontY, radius, a0, a1);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(alpha * 0.65).toFixed(3)})`;
+    ctx.lineWidth = 1.4 * zoom;
+    ctx.beginPath();
+    ctx.arc(shFrontX, shFrontY, radius * 0.96, a0 + 0.08, a1);
+    ctx.stroke();
+  }
+
+  // Two-hand grip back arm bridging cleanly into front hands
+  if (pose.twoHandGrip) {
+    drawLimb(
+      shBackX,
+      shBackY,
+      backArm.ex,
+      backArm.ey,
+      frontArm.hx,
+      frontArm.hy,
+      shadeHex(spec.skinColor, -0.14),
+      1.9 * zoom,
+      1.7 * zoom
+    );
+    ctx.strokeStyle = shadeHex(spec.shirtColor, -0.2);
+    ctx.lineWidth = 2.3 * zoom;
+    ctx.beginPath();
+    ctx.moveTo(shBackX, shBackY);
+    ctx.lineTo((shBackX + backArm.ex) * 0.55, (shBackY + backArm.ey) * 0.55);
+    ctx.stroke();
+  }
+
+  // Held Golf Club (drawn at hand position)
+  const drawHeldClub = (hx: number, hy: number, ang: number) => {
+    const shaftLen =
+      pose.clubType === 'wood'
+        ? 13.4 * zoom
+        : pose.clubType === 'iron'
+        ? 11.8 * zoom
+        : pose.clubType === 'wedge'
+        ? 10.8 * zoom
+        : 10.0 * zoom;
+    const tx = hx + Math.cos(ang) * shaftLen;
+    const ty = hy + Math.sin(ang) * shaftLen;
+
+    ctx.strokeStyle = '#252a2e';
+    ctx.lineWidth = Math.max(1.3, 1.9 * zoom);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(hx, hy);
+    ctx.lineTo(hx + Math.cos(ang) * 2.4 * zoom, hy + Math.sin(ang) * 2.4 * zoom);
+    ctx.stroke();
+
+    ctx.strokeStyle = pose.clubType === 'wood' ? '#3b4248' : '#e4ecf2';
+    ctx.lineWidth = Math.max(1.15, 1.55 * zoom);
+    ctx.beginPath();
+    ctx.moveTo(hx + Math.cos(ang) * 2.2 * zoom, hy + Math.sin(ang) * 2.2 * zoom);
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+
+    if (pose.clubType === 'wood') {
+      ctx.fillStyle = '#1f252b';
+      ctx.beginPath();
+      ctx.ellipse(tx, ty, 2.5 * zoom, 1.45 * zoom, ang, 0, Math.PI * 2);
+      ctx.fill();
+      if (showMid) {
+        ctx.fillStyle = '#9aa8b2';
+        ctx.beginPath();
+        ctx.arc(tx + Math.cos(ang + 0.5) * 0.7 * zoom, ty + Math.sin(ang + 0.5) * 0.7 * zoom, 0.7 * zoom, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (pose.clubType === 'putter') {
+      ctx.fillStyle = '#2b333a';
+      ctx.beginPath();
+      ctx.roundRect(tx - 1.1 * zoom, ty - 0.65 * zoom, 2.3 * zoom, 1.25 * zoom, 0.4 * zoom);
+      ctx.fill();
+      if (showFine) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(tx - 0.25 * zoom, ty - 0.3 * zoom, 0.65 * zoom, 0.65 * zoom);
+      }
+    } else {
+      ctx.fillStyle = '#cfd8df';
+      ctx.beginPath();
+      ctx.ellipse(tx, ty, 2.0 * zoom, 0.9 * zoom, ang + 0.15, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
+
+  if (pose.clubMode === 'grip') {
+    drawHeldClub(frontArm.hx, frontArm.hy, pose.clubAng);
+  } else if (pose.clubMode === 'carry_trail') {
+    drawHeldClub(backArm.hx, backArm.hy, pose.clubAng);
+  } else if (pose.clubMode === 'raise_celebrate') {
+    drawHeldClub(backArm.hx, backArm.hy, pose.clubAng);
+  }
+
+  // Front arm + sleeve + golf glove hand
+  drawLimb(shFrontX, shFrontY, frontArm.ex, frontArm.ey, frontArm.hx, frontArm.hy, spec.skinColor, 2.1 * zoom, 1.85 * zoom);
+  ctx.strokeStyle = spec.shirtColor;
+  ctx.lineWidth = 2.6 * zoom;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(shFrontX, shFrontY);
+  ctx.lineTo((shFrontX + frontArm.ex) * 0.55, (shFrontY + frontArm.ey) * 0.55);
+  ctx.stroke();
+
+  const hasGlove = pose.twoHandGrip || spec.personality === 'Pro' || spec.personality === 'Celebrity' || Boolean(spec.isPlayerHero);
+  ctx.fillStyle = hasGlove ? '#f8fafc' : spec.skinColor;
+  ctx.beginPath();
+  ctx.arc(frontArm.hx, frontArm.hy, 1.25 * zoom, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (spec.personality === 'Celebrity' && showFine) {
+    ctx.strokeStyle = '#ffd84d';
+    ctx.lineWidth = 0.75 * zoom;
+    ctx.beginPath();
+    ctx.arc(frontArm.hx - 0.7 * zoom, frontArm.hy - 0.3 * zoom, 0.85 * zoom, 0, Math.PI);
+    ctx.stroke();
+  }
+
+  // Celebratory star sparkles for big wins
+  if (pose.celebrateSparkles && pose.celebrateSparkles > 0.05 && showMid) {
+    ctx.fillStyle = `rgba(255, 224, 96, ${pose.celebrateSparkles.toFixed(3)})`;
+    for (let i = 0; i < 3; i++) {
+      const a = pose.sway * 1.4 + i * 2.1;
+      const sxp = frontArm.hx + Math.cos(a) * (4.2 + (i % 2) * 2.2) * zoom;
+      const syp = frontArm.hy - 2.5 * zoom + Math.sin(a * 1.5) * 3.0 * zoom;
+      ctx.fillRect(sxp - 1.1 * zoom, syp - 0.35 * zoom, 2.2 * zoom, 0.7 * zoom);
+      ctx.fillRect(sxp - 0.35 * zoom, syp - 1.1 * zoom, 0.7 * zoom, 2.2 * zoom);
+    }
+  }
+}
+
 function drawGolfer(
   ctx: CanvasRenderingContext2D,
   state: GameState,
@@ -1519,277 +2482,542 @@ function drawGolfer(
   mode: AssetMode,
   showBubbles: boolean
 ): void {
+  const hole = state.holes[g.currentHoleIndex];
+  const distToTee = hole ? Math.hypot(hole.teeX - g.x, hole.teeY - g.y) : 99;
+  const isQueuedAtTee =
+    g.state === 'walking_to_tee' &&
+    g.stateTimer > 0.12 &&
+    (!g.waypoints || g.waypoints.length === 0 || distToTee < 0.9);
   const isSeated = g.state === 'resting' && g.stateTimer > 0;
   const isWalking =
     g.state === 'walking_to_ball' ||
-    g.state === 'walking_to_tee' ||
+    (g.state === 'walking_to_tee' && !isQueuedAtTee) ||
     g.state === 'entering' ||
     g.state === 'leaving' ||
     g.state === 'visiting_amenity' ||
     (g.state === 'resting' && g.stateTimer <= 0);
-  const isSwinging = g.state === 'swinging';
   const rotAng = g.facing + ((state.settings.mapRotation || 0) * Math.PI) / 2;
   const dir = Math.cos(rotAng) - Math.sin(rotAng) >= 0 ? 1 : -1;
+  const showMid = zoom >= 0.68;
+  const showFine = zoom >= 1.05;
+  const tod = state.economy.timeOfDay;
+  const spec: GolferCharacterSpec = {
+    id: g.id,
+    name: g.name,
+    gender: g.gender,
+    personality: g.personality,
+    shirtColor: g.shirtColor,
+    pantsColor: g.pantsColor,
+    skinColor: g.skinColor,
+    hatColor: g.hatColor,
+  };
 
+  const stridePhase = g.animPhase * 9.5;
+  const strideSin = Math.sin(stridePhase);
+  const walkBob = isWalking ? Math.abs(strideSin) * 1.9 * zoom : 0;
+  const isHappyCeleb =
+    g.state === 'celebrating' &&
+    (g.mood >= 48 ||
+      g.bubble?.icon === 'birdie' ||
+      g.bubble?.icon === 'happy' ||
+      g.bubble?.icon === 'trophy');
+  const celebHop = isHappyCeleb ? Math.abs(Math.sin(g.animPhase * 11)) * 4.4 * zoom : 0;
+
+  // Ground shadow
+  const hopScale = isHappyCeleb ? 1 - (celebHop / (4.4 * Math.max(0.01, zoom))) * 0.22 : 1;
   ctx.fillStyle = 'rgba(6, 16, 10, 0.34)';
   ctx.beginPath();
-  ctx.ellipse(
-    sx + 2 * zoom,
-    sy + 2.2 * zoom,
-    (g.hasCart && isWalking ? 15 : 7.2) * zoom,
-    (g.hasCart && isWalking ? 6.8 : 3.2) * zoom,
-    0,
-    0,
-    Math.PI * 2
-  );
+  if (g.hasCart && isWalking) {
+    ctx.ellipse(sx + 2 * zoom, sy + 2.2 * zoom, 16.5 * zoom, 7.0 * zoom, 0, 0, Math.PI * 2);
+  } else {
+    ctx.ellipse(
+      sx + 1.5 * zoom,
+      sy + 2.0 * zoom,
+      7.4 * zoom * hopScale,
+      3.2 * zoom * hopScale,
+      0,
+      0,
+      Math.PI * 2
+    );
+  }
   ctx.fill();
 
-  const stride = isWalking ? Math.sin(g.animPhase * 9.5) * 3.8 * zoom : 0;
-  const bob = isWalking ? Math.abs(Math.sin(g.animPhase * 9.5)) * 2 * zoom : 0;
+  let bubbleBaseOffsetY = walkBob;
 
   if (g.hasCart && isWalking) {
+    const bounce = Math.sin(g.animPhase * 18) * 0.85 * zoom;
+    const wheelAng = g.animPhase * 14;
+    const sway = Math.sin(g.animPhase * 9);
+    const { bagColor, coverColor } = getGolferTraits(spec);
+    bubbleBaseOffsetY = bounce;
+
     ctx.save();
     ctx.translate(sx, sy);
     ctx.scale(dir, 1);
 
-    for (const wx of [-8.5, 7.5]) {
-      ctx.fillStyle = '#181c1a';
-      ctx.beginPath();
-      ctx.arc(wx * zoom, -2.5 * zoom, 3.2 * zoom, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#d4d8d5';
-      ctx.beginPath();
-      ctx.arc(wx * zoom, -2.5 * zoom, 1.3 * zoom, 0, Math.PI * 2);
-      ctx.fill();
+    if (showMid) {
+      drawMotionPuffs(ctx, -13.5 * zoom, -1.6 * zoom, g.animPhase * 2.2, zoom, '232, 224, 200', 3);
     }
 
-    const bodyG = ctx.createLinearGradient(0, -12 * zoom, 0, -3 * zoom);
+    drawSpokedWheel(ctx, -8.8 * zoom, -2.8 * zoom, 3.4 * zoom, wheelAng, zoom);
+    drawSpokedWheel(ctx, 8.2 * zoom, -2.8 * zoom, 3.4 * zoom, wheelAng, zoom);
+
+    ctx.translate(0, -bounce);
+
+    // Front & rear bumpers and fender flares
+    ctx.fillStyle = '#242a27';
+    ctx.beginPath();
+    ctx.roundRect(-14.2 * zoom, -5.2 * zoom, 2.2 * zoom, 2.4 * zoom, 0.8 * zoom);
+    ctx.roundRect(12.2 * zoom, -5.2 * zoom, 2.2 * zoom, 2.4 * zoom, 0.8 * zoom);
+    ctx.fill();
+    ctx.fillStyle = '#303834';
+    ctx.beginPath();
+    ctx.arc(-8.8 * zoom, -3.1 * zoom, 4.1 * zoom, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.arc(8.2 * zoom, -3.1 * zoom, 4.1 * zoom, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.fill();
+
+    // Two-tone contoured cream/ivory cart body
+    const bodyG = ctx.createLinearGradient(0, -12.2 * zoom, 0, -2.8 * zoom);
     bodyG.addColorStop(0, '#fcfaf2');
     bodyG.addColorStop(1, '#d9d2be');
     ctx.fillStyle = bodyG;
     ctx.beginPath();
-    ctx.roundRect(-13 * zoom, -11.5 * zoom, 26 * zoom, 9 * zoom, [3 * zoom, 5 * zoom, 2 * zoom, 2 * zoom]);
+    ctx.roundRect(-13.2 * zoom, -11.8 * zoom, 26.4 * zoom, 9.2 * zoom, [
+      3 * zoom,
+      5.2 * zoom,
+      2 * zoom,
+      2 * zoom,
+    ]);
     ctx.fill();
 
+    // Forest-green pinstripe & gold trim
     ctx.strokeStyle = '#245938';
     ctx.lineWidth = 1.6 * zoom;
     ctx.beginPath();
-    ctx.moveTo(-12 * zoom, -7.5 * zoom);
-    ctx.lineTo(12 * zoom, -7.5 * zoom);
+    ctx.moveTo(-12.2 * zoom, -7.6 * zoom);
+    ctx.lineTo(12.0 * zoom, -7.6 * zoom);
     ctx.stroke();
+    if (showMid) {
+      ctx.strokeStyle = '#e6c35a';
+      ctx.lineWidth = 0.65 * zoom;
+      ctx.beginPath();
+      ctx.moveTo(-11.8 * zoom, -6.2 * zoom);
+      ctx.lineTo(11.6 * zoom, -6.2 * zoom);
+      ctx.stroke();
+    }
 
-    ctx.fillStyle = '#fff5b8';
+    // Twin golf bags on rear rack
+    drawGolfBag(
+      ctx,
+      -10.8 * zoom,
+      -13.4 * zoom,
+      -0.18,
+      zoom * 0.82,
+      shadeHex(bagColor, -0.15),
+      '#d9483b',
+      false,
+      false,
+      false,
+      sway * 0.6
+    );
+    drawGolfBag(
+      ctx,
+      -9.3 * zoom,
+      -13.2 * zoom,
+      -0.08,
+      zoom * 0.86,
+      bagColor,
+      coverColor,
+      false,
+      g.personality === 'Architect',
+      true,
+      sway * 0.8
+    );
+
+    // Tufted tan leather seat, backrest & armrest
+    ctx.fillStyle = '#8a633b';
     ctx.beginPath();
-    ctx.ellipse(12.2 * zoom, -8.5 * zoom, 1.3 * zoom, 1.8 * zoom, 0, 0, Math.PI * 2);
+    ctx.roundRect(-5.4 * zoom, -14.8 * zoom, 2.4 * zoom, 4.4 * zoom, 1.0 * zoom);
     ctx.fill();
-
     ctx.fillStyle = '#a87d4f';
-    ctx.fillRect(-5 * zoom, -13.5 * zoom, 8 * zoom, 3 * zoom);
-    ctx.strokeStyle = '#252b27';
+    ctx.beginPath();
+    ctx.roundRect(-4.8 * zoom, -13.2 * zoom, 8.6 * zoom, 3.0 * zoom, 1.1 * zoom);
+    ctx.fill();
+    if (showMid) {
+      ctx.fillStyle = '#6f4e2d';
+      ctx.fillRect(-2.6 * zoom, -12.6 * zoom, 5.2 * zoom, 0.9 * zoom);
+    }
+
+    // Steering column & wheel
+    ctx.strokeStyle = '#222826';
     ctx.lineWidth = 1.3 * zoom;
     ctx.beginPath();
-    ctx.moveTo(7 * zoom, -11 * zoom);
-    ctx.lineTo(5 * zoom, -16 * zoom);
+    ctx.moveTo(7.4 * zoom, -10.8 * zoom);
+    ctx.lineTo(5.0 * zoom, -15.6 * zoom);
+    ctx.stroke();
+    ctx.lineWidth = 1.1 * zoom;
+    ctx.beginPath();
+    ctx.ellipse(4.8 * zoom, -15.8 * zoom, 1.8 * zoom, 0.9 * zoom, -0.45, 0, Math.PI * 2);
     ctx.stroke();
 
+    // Seated golfer torso, hands on wheel, & detailed head
     ctx.fillStyle = g.shirtColor;
     ctx.beginPath();
-    ctx.roundRect(-13.5 * zoom, -17.5 * zoom, 4.5 * zoom, 8.5 * zoom, 1.5 * zoom);
+    ctx.roundRect(-3.4 * zoom, -17.6 * zoom, 6.8 * zoom, 6.4 * zoom, 2.0 * zoom);
     ctx.fill();
-    ctx.strokeStyle = '#c8d0d6';
-    ctx.lineWidth = 1 * zoom;
+    ctx.fillStyle = shadeHex(g.shirtColor, -0.2);
     ctx.beginPath();
-    ctx.moveTo(-12.5 * zoom, -17.5 * zoom);
-    ctx.lineTo(-14 * zoom, -20.5 * zoom);
-    ctx.moveTo(-10.5 * zoom, -17.5 * zoom);
-    ctx.lineTo(-11 * zoom, -20.8 * zoom);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#333b36';
-    ctx.lineWidth = 1.3 * zoom;
+    ctx.roundRect(-3.4 * zoom, -17.6 * zoom, 2.2 * zoom, 6.4 * zoom, [2 * zoom, 0, 0, 2 * zoom]);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.moveTo(-9 * zoom, -11 * zoom);
-    ctx.lineTo(-9 * zoom, -21 * zoom);
-    ctx.moveTo(8 * zoom, -11 * zoom);
-    ctx.lineTo(10 * zoom, -21 * zoom);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(170, 222, 240, 0.32)';
-    ctx.beginPath();
-    ctx.moveTo(7.5 * zoom, -11.5 * zoom);
-    ctx.lineTo(9.5 * zoom, -20.5 * zoom);
-    ctx.lineTo(7.5 * zoom, -20.5 * zoom);
-    ctx.lineTo(5.5 * zoom, -11.5 * zoom);
+    ctx.moveTo(-0.8 * zoom, -17.5 * zoom);
+    ctx.lineTo(0.8 * zoom, -15.8 * zoom);
+    ctx.lineTo(2.1 * zoom, -17.5 * zoom);
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = g.shirtColor;
+    // Arms gripping wheel
+    ctx.strokeStyle = g.skinColor;
+    ctx.lineWidth = 1.7 * zoom;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.roundRect(-3.2 * zoom, -17.5 * zoom, 6.6 * zoom, 6.2 * zoom, 2 * zoom);
-    ctx.fill();
-    ctx.fillStyle = g.skinColor;
-    ctx.beginPath();
-    ctx.arc(0.5 * zoom, -19.5 * zoom, 2.8 * zoom, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = g.hatColor;
-    ctx.beginPath();
-    ctx.arc(0.5 * zoom, -20.3 * zoom, 2.9 * zoom, Math.PI, 0);
-    ctx.fill();
+    ctx.moveTo(1.8 * zoom, -15.9 * zoom);
+    ctx.lineTo(4.7 * zoom, -15.6 * zoom);
+    ctx.stroke();
 
-    const roofG = ctx.createLinearGradient(0, -23.5 * zoom, 0, -20 * zoom);
+    drawGolferHead(ctx, 0.5 * zoom, -19.6 * zoom, 2.85 * zoom, zoom, spec, sway * 0.6, 0.15, showMid, showFine, true);
+
+    // Roof struts & slanted windshield
+    ctx.strokeStyle = '#303834';
+    ctx.lineWidth = 1.3 * zoom;
+    ctx.beginPath();
+    ctx.moveTo(-9.2 * zoom, -11.0 * zoom);
+    ctx.lineTo(-9.4 * zoom, -21.2 * zoom);
+    ctx.moveTo(8.0 * zoom, -11.0 * zoom);
+    ctx.lineTo(10.0 * zoom, -21.2 * zoom);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(165, 224, 245, 0.36)';
+    ctx.beginPath();
+    ctx.moveTo(7.4 * zoom, -11.6 * zoom);
+    ctx.lineTo(9.4 * zoom, -20.6 * zoom);
+    ctx.lineTo(7.3 * zoom, -20.6 * zoom);
+    ctx.lineTo(5.3 * zoom, -11.6 * zoom);
+    ctx.closePath();
+    ctx.fill();
+    if (showMid) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 0.8 * zoom;
+      ctx.beginPath();
+      ctx.moveTo(6.4 * zoom, -13.0 * zoom);
+      ctx.lineTo(8.4 * zoom, -19.2 * zoom);
+      ctx.stroke();
+    }
+
+    // Contoured canopy roof + top highlight rim
+    const roofG = ctx.createLinearGradient(0, -23.6 * zoom, 0, -20.1 * zoom);
     roofG.addColorStop(0, '#367d4f');
     roofG.addColorStop(1, '#1d4d2e');
     ctx.fillStyle = roofG;
     ctx.beginPath();
-    ctx.roundRect(-12 * zoom, -23 * zoom, 24 * zoom, 3.4 * zoom, 1.8 * zoom);
+    ctx.roundRect(-12.2 * zoom, -23.2 * zoom, 24.4 * zoom, 3.3 * zoom, 1.7 * zoom);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+    ctx.lineWidth = 0.85 * zoom;
+    ctx.beginPath();
+    ctx.moveTo(-10.8 * zoom, -22.9 * zoom);
+    ctx.lineTo(10.8 * zoom, -22.9 * zoom);
+    ctx.stroke();
+
+    drawVehicleLights(ctx, 12.6 * zoom, -8.4 * zoom, -13.0 * zoom, -8.0 * zoom, zoom, tod, 18);
 
     ctx.restore();
   } else {
-    const gy = sy + (isSeated ? 2.8 * zoom : -bob);
+    const ballTile = getTile(state, g.ballX, g.ballY);
+    const flagDist = hole ? Math.hypot(hole.flagX - g.ballX, hole.flagY - g.ballY) : 5;
+    const clubType: GolferPose['clubType'] =
+      ballTile?.terrain === 'green'
+        ? 'putter'
+        : ballTile?.terrain === 'tee' && (!hole || hole.ratings.par >= 4)
+        ? 'wood'
+        : ballTile?.terrain === 'sand' || flagDist < 3.5
+        ? 'wedge'
+        : 'iron';
+    const bagModeBase: GolferPose['bagMode'] = g.hasCart ? 'none' : 'ground_stand';
+
+    let pose: GolferPose = {
+      bodyY: 0,
+      torsoLean: 0.03,
+      torsoTwist: 0,
+      headPitch: 0,
+      headTurn: 0,
+      backFootX: -1.8,
+      backFootY: 0,
+      backKneeX: -1.3,
+      backKneeY: -4.8,
+      backToeLift: 0,
+      frontFootX: 1.9,
+      frontFootY: 0,
+      frontKneeX: 2.3,
+      frontKneeY: -4.8,
+      frontToeLift: 0,
+      frontArmAng: 1.38,
+      frontElbowBend: 0.22,
+      backArmAng: 1.72,
+      backElbowBend: 0.2,
+      twoHandGrip: false,
+      clubMode: 'carry_trail',
+      clubAng: 1.32,
+      clubType,
+      bagMode: bagModeBase,
+      sway: 0,
+    };
+
+    if (isWalking) {
+      const s = strideSin;
+      const sway = s;
+      const bLift = Math.max(0, -s);
+      const fLift = Math.max(0, s);
+      pose = {
+        ...pose,
+        bodyY: -walkBob,
+        torsoLean: 0.06,
+        torsoTwist: s * 0.14,
+        backFootX: -1.8 - s * 2.4,
+        backFootY: -bLift * 1.15,
+        backKneeX: -1.3 - s * 1.3 + bLift * 0.8,
+        backKneeY: -4.8 - bLift * 0.6,
+        backToeLift: bLift * 0.55,
+        frontFootX: 1.8 + s * 2.4,
+        frontFootY: -fLift * 1.15,
+        frontKneeX: 2.3 + s * 1.3 + fLift * 0.8,
+        frontKneeY: -4.8 - fLift * 0.6,
+        frontToeLift: fLift * 0.55,
+        frontArmAng: 1.48 - s * 0.42,
+        frontElbowBend: 0.25,
+        backArmAng: 1.52 + s * 0.42,
+        backElbowBend: 0.22,
+        twoHandGrip: false,
+        clubMode: 'carry_trail',
+        clubAng: 0.92 + s * 0.25,
+        bagMode: g.hasCart ? 'none' : 'shoulder',
+        sway,
+      };
+    } else if (isQueuedAtTee) {
+      const breath = Math.sin(g.animPhase * 2.4);
+      pose = {
+        ...pose,
+        bodyY: breath * 0.35 * zoom,
+        headTurn: Math.sin(g.animPhase * 1.1) * 0.5,
+        frontArmAng: 1.18,
+        frontElbowBend: 0.28,
+        backArmAng: 1.55,
+        backElbowBend: 0.22,
+        twoHandGrip: true,
+        clubMode: 'grip',
+        clubAng: 1.48,
+        bagMode: bagModeBase,
+        sway: breath * 0.25,
+      };
+    } else if (g.state === 'preparing_shot') {
+      const waggle = Math.sin(g.animPhase * 9);
+      const glance = Math.sin(g.animPhase * 3.2);
+      pose = {
+        ...pose,
+        torsoLean: 0.14,
+        backFootX: -2.4,
+        backKneeX: -1.7,
+        frontFootX: 2.5,
+        frontKneeX: 2.6,
+        headPitch: 0.22,
+        headTurn: glance * 0.45,
+        frontArmAng: 1.12,
+        frontElbowBend: 0.22,
+        twoHandGrip: true,
+        clubMode: 'grip',
+        clubAng: 0.92 + waggle * 0.14,
+        bagMode: 'ground_stand',
+        sway: waggle * 0.2,
+      };
+    } else if (g.state === 'swinging') {
+      const p = clamp01(1 - g.stateTimer / 0.45);
+      const isPutt = clubType === 'putter';
+      const topAng = isPutt ? 1.75 : 3.65;
+      const impAng = isPutt ? 0.55 : 0.65;
+      const finAng = isPutt ? 0.25 : -1.45;
+      let clubAng = 0.95;
+      let torsoTwist = 0;
+      let backToeLift = 0;
+      let headPitch = 0.24;
+      let swingBlur: GolferPose['swingBlur'];
+
+      if (p < 0.48) {
+        const t = smoothstep(p / 0.48);
+        clubAng = lerpNum(0.95, topAng, t);
+        torsoTwist = lerpNum(0, -0.7, t);
+        backToeLift = t * 0.14;
+      } else if (p < 0.66) {
+        const t = smoothstep((p - 0.48) / 0.18);
+        clubAng = lerpNum(topAng, impAng, t);
+        torsoTwist = lerpNum(-0.7, 0.45, t);
+        if (!isPutt) {
+          swingBlur = {
+            radius: 15 * zoom,
+            startAng: clubAng,
+            endAng: clubAng + 0.95,
+            alpha: Math.sin(t * Math.PI) * 0.72,
+          };
+        }
+      } else {
+        const t = smoothstep((p - 0.66) / 0.34);
+        clubAng = lerpNum(impAng, finAng, t);
+        torsoTwist = lerpNum(0.45, 0.85, t);
+        backToeLift = 0.75 * t;
+        headPitch = lerpNum(0.2, -0.35, t);
+        if (!isPutt && t < 0.3) {
+          swingBlur = {
+            radius: 15 * zoom,
+            startAng: clubAng,
+            endAng: clubAng + 0.85,
+            alpha: (1 - t / 0.3) * 0.4,
+          };
+        }
+      }
+
+      const armAng = clamp01((clubAng - 0.3) / 3.4) * 1.65 + (clubAng < 0 ? clubAng * 0.85 : 0.75);
+      pose = {
+        ...pose,
+        torsoLean: 0.12 - (p >= 0.66 ? 0.1 : 0),
+        torsoTwist,
+        headPitch,
+        backFootX: -2.4,
+        backKneeX: -1.6 + backToeLift * 0.9,
+        backToeLift,
+        frontFootX: 2.5,
+        frontKneeX: 2.6,
+        frontArmAng: p >= 0.66 ? lerpNum(0.85, -1.1, smoothstep((p - 0.66) / 0.34)) : armAng,
+        frontElbowBend: p >= 0.66 ? 0.45 : 0.18,
+        twoHandGrip: true,
+        clubMode: 'grip',
+        clubAng,
+        bagMode: 'ground_stand',
+        sway: torsoTwist * 0.4,
+        swingBlur,
+      };
+    } else if (g.state === 'watching_ball') {
+      const wProg = clamp01(1 - g.stateTimer / 3.2);
+      const relax = smoothstep(clamp01((wProg - 0.15) / 0.25));
+      const sway = Math.sin(g.animPhase * 2.2) * 0.2;
+      pose = {
+        ...pose,
+        torsoLean: lerpNum(-0.04, 0.02, relax),
+        torsoTwist: lerpNum(0.85, 0.15, relax),
+        headPitch: -0.3,
+        headTurn: 0.55,
+        backFootX: -2.2,
+        backToeLift: lerpNum(0.75, 0.05, relax),
+        frontFootX: 2.4,
+        frontArmAng: lerpNum(-1.05, -1.75, relax),
+        frontElbowBend: lerpNum(0.45, 1.65, relax),
+        backArmAng: lerpNum(-0.85, 1.38, relax),
+        backElbowBend: 0.24,
+        twoHandGrip: relax < 0.35,
+        clubMode: relax < 0.35 ? 'grip' : 'carry_trail',
+        clubAng: lerpNum(-1.42, 1.26, relax),
+        bagMode: 'ground_stand',
+        sway,
+      };
+    } else if (g.state === 'celebrating') {
+      if (isHappyCeleb) {
+        const sway = Math.sin(g.animPhase * 11);
+        pose = {
+          ...pose,
+          bodyY: -celebHop,
+          torsoLean: -0.05,
+          headPitch: -0.25,
+          backFootX: -2.0,
+          frontFootX: 2.1,
+          frontArmAng: -1.65 + sway * 0.18,
+          frontElbowBend: 0.38,
+          backArmAng: -2.05 - sway * 0.14,
+          backElbowBend: 0.26,
+          twoHandGrip: false,
+          clubMode: 'raise_celebrate',
+          clubAng: -1.35 + sway * 0.12,
+          bagMode: 'ground_stand',
+          sway,
+          celebrateSparkles: 0.85,
+        };
+      } else {
+        const shake = Math.sin(g.animPhase * 6) * 0.35;
+        pose = {
+          ...pose,
+          torsoLean: 0.24,
+          headPitch: 0.45,
+          headTurn: shake,
+          frontArmAng: 1.48,
+          frontElbowBend: 0.28,
+          backArmAng: 1.62,
+          backElbowBend: 0.22,
+          twoHandGrip: false,
+          clubMode: 'carry_trail',
+          clubAng: 1.45,
+          bagMode: 'ground_stand',
+          sway: shake * 0.3,
+        };
+      }
+    } else if (isSeated) {
+      const breath = Math.sin(g.animPhase * 2);
+      bubbleBaseOffsetY = -2.6 * zoom;
+      pose = {
+        ...pose,
+        bodyY: 2.6 * zoom,
+        torsoLean: -0.06,
+        headPitch: breath * 0.06,
+        backFootX: 2.4,
+        backFootY: -0.6,
+        backKneeX: 2.0,
+        backKneeY: -5.8,
+        frontFootX: 5.0,
+        frontFootY: -0.4,
+        frontKneeX: 4.4,
+        frontKneeY: -5.6,
+        frontArmAng: 1.1,
+        frontElbowBend: 0.55,
+        backArmAng: 1.25,
+        backElbowBend: 0.45,
+        twoHandGrip: false,
+        clubMode: 'in_bag',
+        bagMode: 'ground_stand',
+        sway: breath * 0.15,
+      };
+    }
+
     ctx.save();
-    ctx.translate(sx, gy);
+    ctx.translate(sx, sy);
     ctx.scale(dir, 1);
 
-    ctx.save();
-    ctx.translate(-3.5 * zoom, -12.5 * zoom);
-    ctx.rotate(-0.24);
-    ctx.fillStyle = '#25332b';
-    ctx.beginPath();
-    ctx.roundRect(-2.4 * zoom, -4.5 * zoom, 4.6 * zoom, 11 * zoom, 1.6 * zoom);
-    ctx.fill();
-    ctx.fillStyle = '#f0cf6b';
-    ctx.fillRect(-2.2 * zoom, -1.5 * zoom, 4.2 * zoom, 1.4 * zoom);
-    ctx.strokeStyle = '#d4dce0';
-    ctx.lineWidth = 0.9 * zoom;
-    ctx.beginPath();
-    ctx.moveTo(-1.2 * zoom, -4.5 * zoom);
-    ctx.lineTo(-2.2 * zoom, -8.5 * zoom);
-    ctx.moveTo(0.8 * zoom, -4.5 * zoom);
-    ctx.lineTo(1.2 * zoom, -8.8 * zoom);
-    ctx.stroke();
-    ctx.fillStyle = '#1b1f24';
-    ctx.beginPath();
-    ctx.arc(-2.2 * zoom, -8.8 * zoom, 1.4 * zoom, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    const drawLeg = (hipX: number, footX: number) => {
-      ctx.lineWidth = 2.6 * zoom;
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = g.pantsColor;
-      ctx.beginPath();
-      ctx.moveTo(hipX, -9.2 * zoom);
-      ctx.lineTo((hipX + footX) * 0.5 + 0.6 * zoom, -4.6 * zoom);
-      ctx.lineTo(footX, -1.2 * zoom);
-      ctx.stroke();
-      ctx.fillStyle = '#f8f8f5';
-      ctx.beginPath();
-      ctx.ellipse(footX + 0.8 * zoom, -0.7 * zoom, 2.2 * zoom, 1.2 * zoom, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#222';
-      ctx.fillRect(footX - 1.2 * zoom, 0, 4 * zoom, 0.7 * zoom);
-    };
-    drawLeg(-1.6 * zoom, (isSeated ? 1.8 : -1.8) * zoom - stride * 0.65);
-    drawLeg(1.6 * zoom, (isSeated ? 4.4 : 1.8) * zoom + stride * 0.65);
-
-    ctx.fillStyle = '#2c231b';
-    ctx.fillRect(-3.6 * zoom, -10.2 * zoom, 7.2 * zoom, 1.4 * zoom);
-
-    ctx.fillStyle = g.shirtColor;
-    ctx.beginPath();
-    ctx.roundRect(-4.3 * zoom, -18.2 * zoom, 8.6 * zoom, 8.5 * zoom, [3 * zoom, 3 * zoom, 1.4 * zoom, 1.4 * zoom]);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(0,0,0,0.16)';
-    ctx.beginPath();
-    ctx.roundRect(-4.3 * zoom, -18.2 * zoom, 3 * zoom, 8.5 * zoom, [3 * zoom, 0, 0, 1.4 * zoom]);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.moveTo(-1.4 * zoom, -18.1 * zoom);
-    ctx.lineTo(0.8 * zoom, -16.1 * zoom);
-    ctx.lineTo(2.4 * zoom, -18.1 * zoom);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = g.skinColor;
-    ctx.beginPath();
-    ctx.arc(0.3 * zoom, -21.6 * zoom, 3.5 * zoom, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = g.hatColor;
-    ctx.beginPath();
-    ctx.arc(0.2 * zoom, -22.5 * zoom, 3.6 * zoom, Math.PI * 0.95, Math.PI * 0.05);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(2.6 * zoom, -22.2 * zoom, 2.8 * zoom, 0.9 * zoom, 0.08, 0, Math.PI * 2);
-    ctx.fill();
-
-    const shX = 2.4 * zoom;
-    const shY = -16.2 * zoom;
-    if (isSwinging) {
-      const sw = Math.sin(g.animPhase * 12);
-      const ang = -Math.PI * 0.72 + sw * 1.55;
-      const handX = shX + Math.cos(ang) * 5.2 * zoom;
-      const handY = shY + Math.sin(ang) * 5.2 * zoom;
-      const clubX = handX + Math.cos(ang) * 12.5 * zoom;
-      const clubY = handY + Math.sin(ang) * 12.5 * zoom;
-
-      ctx.strokeStyle = 'rgba(255, 244, 158, 0.52)';
-      ctx.lineWidth = 3.2 * zoom;
-      ctx.beginPath();
-      ctx.arc(shX, shY, 15.5 * zoom, Math.min(ang - 0.7, ang), Math.max(ang - 0.7, ang));
-      ctx.stroke();
-
-      ctx.strokeStyle = g.skinColor;
-      ctx.lineWidth = 2.1 * zoom;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(shX, shY);
-      ctx.lineTo(handX, handY);
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(handX, handY, 1.3 * zoom, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = '#e8eef2';
-      ctx.lineWidth = Math.max(1.2, 1.6 * zoom);
-      ctx.beginPath();
-      ctx.moveTo(handX, handY);
-      ctx.lineTo(clubX, clubY);
-      ctx.stroke();
-      ctx.fillStyle = '#252b30';
-      ctx.beginPath();
-      ctx.ellipse(clubX, clubY, 2.2 * zoom, 1.2 * zoom, ang, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      const swing = isWalking ? -stride * 0.5 : 0;
-      const handX = shX + 1.8 * zoom + swing;
-      const handY = shY + 5.8 * zoom;
-      ctx.strokeStyle = g.skinColor;
-      ctx.lineWidth = 2 * zoom;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(shX, shY);
-      ctx.lineTo(handX, handY);
-      ctx.stroke();
-      ctx.strokeStyle = '#dde5eb';
-      ctx.lineWidth = Math.max(1.1, 1.4 * zoom);
-      ctx.beginPath();
-      ctx.moveTo(handX, handY);
-      ctx.lineTo(handX + 4.8 * zoom, -1.2 * zoom);
-      ctx.stroke();
-    }
+    drawGolferCharacter(ctx, spec, pose, zoom);
 
     if (mode === 'original') {
       ctx.strokeStyle = 'rgba(0,0,0,0.45)';
       ctx.lineWidth = 0.85;
-      ctx.strokeRect(-4.3 * zoom, -18.2 * zoom, 8.6 * zoom, 18.2 * zoom);
+      ctx.strokeRect(-4.3 * zoom, pose.bodyY - 18.2 * zoom, 8.6 * zoom, 18.2 * zoom);
     }
 
     ctx.restore();
   }
 
-  const bubbleYBase = sy - bob;
+  const bubbleYBase = sy - bubbleBaseOffsetY;
+  const bubbleLift =
+    g.hasCart && isWalking
+      ? 48
+      : g.state === 'celebrating'
+      ? 52
+      : g.personality === 'Wealthy' && g.gender === 'female'
+      ? 49
+      : 46;
   if (showBubbles && g.bubble && g.bubble.ttl > 0 && zoom >= 0.55) {
     const iconMap: Record<string, string> = {
       happy: '😄',
@@ -1807,7 +3035,7 @@ function drawGolfer(
     const bw = ctx.measureText(label).width + 14 * zoom;
     const bh = 17 * zoom;
     const bx = sx - bw / 2;
-    const by = bubbleYBase - 46 * zoom;
+    const by = bubbleYBase - bubbleLift * zoom;
 
     ctx.fillStyle = 'rgba(255, 253, 245, 0.96)';
     ctx.strokeStyle = '#264531';
@@ -1848,283 +3076,539 @@ function drawStaff(
   const phase = (s.animPhase || 0) * 6.5;
   const stride = moving ? Math.sin(phase) * 3.8 * zoom : 0;
   const bob = moving ? Math.abs(Math.sin(phase)) * 1.9 * zoom : 0;
+  const showMid = zoom >= 0.68;
+  const showFine = zoom >= 1.05;
+  const tod = state.economy.timeOfDay;
+  const wheelAng = (s.animPhase || 0) * 13;
 
   ctx.save();
   ctx.translate(sx, sy);
 
+  const shadowRx =
+    s.role === 'drinkcart' ? 16.0 : s.role === 'groundskeeper' ? 15.5 : s.role === 'marshal' ? 14.5 : 7.5;
+  const shadowRy =
+    s.role === 'drinkcart' ? 6.8 : s.role === 'groundskeeper' ? 6.5 : s.role === 'marshal' ? 6.2 : 3.4;
   ctx.fillStyle = 'rgba(6, 16, 10, 0.34)';
   ctx.beginPath();
-  ctx.ellipse(
-    2 * zoom,
-    2 * zoom,
-    (s.role === 'drinkcart' ? 15 : s.role === 'groundskeeper' ? 11.5 : 7) * zoom,
-    (s.role === 'drinkcart' ? 6.5 : 4.2) * zoom,
-    0,
-    0,
-    Math.PI * 2
-  );
+  ctx.ellipse(2 * zoom, 2 * zoom, shadowRx * zoom, shadowRy * zoom, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.scale(dir, 1);
 
   if (s.role === 'drinkcart') {
-    const bounce = moving ? Math.sin(phase * 2) * 0.9 * zoom : 0;
-    const wheelAng = s.animPhase * 12;
-    for (const wx of [-8, 7.5]) {
-      ctx.fillStyle = '#181c1a';
-      ctx.beginPath();
-      ctx.arc(wx * zoom, -2.5 * zoom, 3.1 * zoom, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#d4dad6';
-      ctx.lineWidth = 1.1 * zoom;
-      ctx.beginPath();
-      ctx.moveTo(wx * zoom + Math.cos(wheelAng) * 1.9 * zoom, -2.5 * zoom + Math.sin(wheelAng) * 1.9 * zoom);
-      ctx.lineTo(wx * zoom - Math.cos(wheelAng) * 1.9 * zoom, -2.5 * zoom - Math.sin(wheelAng) * 1.9 * zoom);
-      ctx.stroke();
+    const bounce = moving ? Math.sin(phase * 2) * 0.85 * zoom : 0;
+    if (moving && showMid) {
+      drawMotionPuffs(ctx, -13.2 * zoom, -1.6 * zoom, (s.animPhase || 0) * 2.2, zoom, '232, 224, 200', 3);
     }
+
+    drawSpokedWheel(ctx, -8.5 * zoom, -2.7 * zoom, 3.3 * zoom, wheelAng, zoom);
+    drawSpokedWheel(ctx, 8.0 * zoom, -2.7 * zoom, 3.3 * zoom, wheelAng, zoom);
     ctx.translate(0, -bounce);
 
-    const bodyG = ctx.createLinearGradient(0, -12 * zoom, 0, -3 * zoom);
+    // Bumpers & fender flares
+    ctx.fillStyle = '#242a27';
+    ctx.beginPath();
+    ctx.roundRect(-13.8 * zoom, -5.0 * zoom, 2.0 * zoom, 2.3 * zoom, 0.7 * zoom);
+    ctx.roundRect(12.0 * zoom, -5.0 * zoom, 2.0 * zoom, 2.3 * zoom, 0.7 * zoom);
+    ctx.fill();
+
+    // Two-tone ivory/cream body + crimson stripe & gold piping
+    const bodyG = ctx.createLinearGradient(0, -12 * zoom, 0, -2.8 * zoom);
     bodyG.addColorStop(0, '#fffdf5');
     bodyG.addColorStop(1, '#dfd6be');
     ctx.fillStyle = bodyG;
     ctx.beginPath();
-    ctx.roundRect(-12.5 * zoom, -11.5 * zoom, 25 * zoom, 9 * zoom, [3 * zoom, 5 * zoom, 2 * zoom, 2 * zoom]);
+    ctx.roundRect(-12.8 * zoom, -11.6 * zoom, 25.6 * zoom, 9.0 * zoom, [
+      3 * zoom,
+      5 * zoom,
+      2 * zoom,
+      2 * zoom,
+    ]);
     ctx.fill();
     ctx.fillStyle = '#d93838';
-    ctx.fillRect(-12 * zoom, -7.8 * zoom, 24 * zoom, 1.8 * zoom);
+    ctx.fillRect(-12.2 * zoom, -7.9 * zoom, 24.4 * zoom, 1.8 * zoom);
+    if (showMid) {
+      ctx.fillStyle = '#e8c14a';
+      ctx.fillRect(-12.0 * zoom, -6.1 * zoom, 24.0 * zoom, 0.65 * zoom);
+    }
 
-    ctx.fillStyle = '#bcccd6';
+    // Stainless ice chest & stocked glass display case
+    ctx.fillStyle = '#b8c9d4';
     ctx.beginPath();
-    ctx.roundRect(-11.5 * zoom, -16.5 * zoom, 10 * zoom, 5.5 * zoom, 1.5 * zoom);
+    ctx.roundRect(-11.8 * zoom, -16.6 * zoom, 10.6 * zoom, 5.4 * zoom, 1.4 * zoom);
     ctx.fill();
-    ctx.fillStyle = '#ff9f43';
-    ctx.fillRect(-10 * zoom, -18.5 * zoom, 2 * zoom, 2.5 * zoom);
-    ctx.fillStyle = '#4cd97b';
-    ctx.fillRect(-7.2 * zoom, -18.8 * zoom, 2 * zoom, 2.8 * zoom);
-    ctx.fillStyle = '#4ea8de';
-    ctx.fillRect(-4.5 * zoom, -18.3 * zoom, 2 * zoom, 2.3 * zoom);
+    ctx.fillStyle = '#92a8b5';
+    ctx.fillRect(-11.4 * zoom, -12.6 * zoom, 9.8 * zoom, 1.2 * zoom);
 
+    ctx.fillStyle = 'rgba(190, 232, 248, 0.36)';
+    ctx.strokeStyle = '#d6e4ec';
+    ctx.lineWidth = Math.max(0.7, 0.85 * zoom);
+    ctx.beginPath();
+    ctx.roundRect(-11.4 * zoom, -20.2 * zoom, 9.6 * zoom, 3.8 * zoom, 0.9 * zoom);
+    ctx.fill();
+    ctx.stroke();
+
+    // Colorful bottles/cans inside glass case
+    ctx.fillStyle = '#ff9f43';
+    ctx.fillRect(-10.2 * zoom, -19.2 * zoom, 1.7 * zoom, 2.6 * zoom);
+    ctx.fillStyle = '#4cd97b';
+    ctx.fillRect(-7.9 * zoom, -19.5 * zoom, 1.7 * zoom, 2.9 * zoom);
+    ctx.fillStyle = '#4ea8de';
+    ctx.fillRect(-5.6 * zoom, -19.0 * zoom, 1.7 * zoom, 2.4 * zoom);
+    ctx.fillStyle = '#d64550';
+    ctx.fillRect(-3.4 * zoom, -19.3 * zoom, 1.4 * zoom, 2.7 * zoom);
+    if (showMid) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+      ctx.lineWidth = 0.7 * zoom;
+      ctx.beginPath();
+      ctx.moveTo(-10.6 * zoom, -17.0 * zoom);
+      ctx.lineTo(-8.2 * zoom, -19.6 * zoom);
+      ctx.moveTo(-5.2 * zoom, -17.0 * zoom);
+      ctx.lineTo(-3.0 * zoom, -19.6 * zoom);
+      ctx.stroke();
+    }
+
+    // Steering wheel
+    ctx.strokeStyle = '#252c29';
+    ctx.lineWidth = 1.2 * zoom;
+    ctx.beginPath();
+    ctx.moveTo(7.4 * zoom, -10.8 * zoom);
+    ctx.lineTo(5.4 * zoom, -15.4 * zoom);
+    ctx.stroke();
+
+    // Aproned beverage server gripping wheel
     ctx.fillStyle = '#e88b2c';
     ctx.beginPath();
-    ctx.roundRect(0.2 * zoom, -17.5 * zoom, 6.8 * zoom, 6.8 * zoom, 2.2 * zoom);
+    ctx.roundRect(-0.2 * zoom, -17.6 * zoom, 6.8 * zoom, 6.6 * zoom, 2.0 * zoom);
     ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(1.0 * zoom, -16.8 * zoom, 4.4 * zoom, 5.4 * zoom);
+    ctx.strokeStyle = '#f5cfa8';
+    ctx.lineWidth = 1.65 * zoom;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(3.8 * zoom, -15.6 * zoom);
+    ctx.lineTo(5.6 * zoom, -15.2 * zoom);
+    ctx.stroke();
+
     ctx.fillStyle = '#f5cfa8';
     ctx.beginPath();
-    ctx.arc(3.6 * zoom, -20 * zoom, 2.9 * zoom, 0, Math.PI * 2);
+    ctx.arc(3.4 * zoom, -20.0 * zoom, 2.85 * zoom, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#d93838';
     ctx.beginPath();
-    ctx.arc(3.6 * zoom, -20.8 * zoom, 3 * zoom, Math.PI, 0);
+    ctx.arc(3.4 * zoom, -20.8 * zoom, 2.95 * zoom, Math.PI, 0);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(5.5 * zoom, -20.5 * zoom, 2.0 * zoom, 0.7 * zoom, 0.08, 0, Math.PI * 2);
     ctx.fill();
 
+    // Struts & 7-stripe crimson-and-white scalloped awning
     ctx.strokeStyle = '#3c4540';
     ctx.lineWidth = 1.2 * zoom;
     ctx.beginPath();
-    ctx.moveTo(-10 * zoom, -11 * zoom);
-    ctx.lineTo(-10 * zoom, -23 * zoom);
-    ctx.moveTo(9 * zoom, -11 * zoom);
-    ctx.lineTo(10 * zoom, -23 * zoom);
+    ctx.moveTo(-10.2 * zoom, -11.0 * zoom);
+    ctx.lineTo(-10.2 * zoom, -23.0 * zoom);
+    ctx.moveTo(9.0 * zoom, -11.0 * zoom);
+    ctx.lineTo(10.0 * zoom, -23.0 * zoom);
     ctx.stroke();
 
-    const sway = Math.sin(phase * 0.6) * 0.5 * zoom;
-    for (let i = 0; i < 6; i++) {
-      ctx.fillStyle = i % 2 === 0 ? '#d93838' : '#ffffff';
-      ctx.fillRect((-12.5 + i * 4.2) * zoom, -25.5 * zoom + sway * 0.3, 4.25 * zoom, 3.4 * zoom);
-    }
-  } else if (s.role === 'groundskeeper') {
-    const gy = -bob;
-    const drawLeg = (hx: number, fx: number, dark: boolean) => {
-      ctx.strokeStyle = dark ? '#243a5c' : '#355380';
-      ctx.lineWidth = 2.6 * zoom;
-      ctx.lineCap = 'round';
+    const sway = Math.sin(phase * 0.6) * 0.55 * zoom;
+    const stripeW = 26.2 / 7;
+    for (let i = 0; i < 7; i++) {
+      const sxp = (-13.1 + i * stripeW) * zoom;
+      const col = i % 2 === 0 ? '#d93838' : '#ffffff';
+      ctx.fillStyle = col;
+      ctx.fillRect(sxp, -25.8 * zoom + sway * 0.25, stripeW * zoom + 0.35, 3.2 * zoom);
       ctx.beginPath();
-      ctx.moveTo(hx - 2 * zoom, gy - 8.5 * zoom);
-      ctx.lineTo((hx + fx) * 0.5 - 1 * zoom, gy - 4.2 * zoom);
-      ctx.lineTo(fx - 2 * zoom, gy - 1 * zoom);
-      ctx.stroke();
-      ctx.fillStyle = '#4a321d';
-      ctx.beginPath();
-      ctx.ellipse(fx - 1.2 * zoom, gy - 0.5 * zoom, 2.2 * zoom, 1.2 * zoom, 0, 0, Math.PI * 2);
+      ctx.arc(sxp + stripeW * 0.5 * zoom, -22.6 * zoom + sway * 0.3, stripeW * 0.5 * zoom, 0, Math.PI);
       ctx.fill();
-    };
-    drawLeg(-1.5 * zoom, -1.6 * zoom - stride * 0.65, true);
-    drawLeg(1.4 * zoom, 1.5 * zoom + stride * 0.65, false);
+    }
 
+    drawVehicleLights(ctx, 12.6 * zoom, -8.2 * zoom, -12.6 * zoom, -7.8 * zoom, zoom, tod, 17);
+  } else if (s.role === 'groundskeeper') {
+    const bounce = moving ? Math.sin(phase * 2.6) * 0.75 * zoom : Math.sin(phase * 1.4) * 0.2 * zoom;
+    const beaconPulse = 0.55 + 0.45 * Math.sin((s.animPhase || 0) * 10);
+
+    // Oversized knobby rear drive wheel & front caster wheel
+    drawSpokedWheel(ctx, -7.2 * zoom, -3.4 * zoom, 4.1 * zoom, wheelAng, zoom, '#f0cf6b', 5);
+    drawSpokedWheel(ctx, 8.6 * zoom, -2.2 * zoom, 2.5 * zoom, wheelAng * 1.6, zoom, '#dce3de', 4);
+
+    ctx.translate(0, -bounce);
+
+    // Spinning helical front cutting reel + clippings when moving
+    if (moving) {
+      ctx.fillStyle = 'rgba(130, 232, 138, 0.28)';
+      ctx.fillRect(6.5 * zoom, -1.6 * zoom, 7.6 * zoom, 2.0 * zoom);
+    }
+    ctx.strokeStyle = '#cfd8de';
+    ctx.lineWidth = Math.max(0.8, 1.0 * zoom);
+    const reelAng = (s.animPhase || 0) * 22;
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const a = reelAng + (i * Math.PI) / 2;
+      ctx.moveTo(10.6 * zoom + Math.cos(a) * 1.8 * zoom, -1.5 * zoom + Math.sin(a) * 1.5 * zoom);
+      ctx.lineTo(10.6 * zoom - Math.cos(a) * 1.8 * zoom, -1.5 * zoom - Math.sin(a) * 1.5 * zoom);
+    }
+    ctx.stroke();
+
+    // Forest-green & yellow riding turf mower body + engine cowling + front cutting deck shield
+    ctx.fillStyle = '#1b5930';
+    ctx.beginPath();
+    ctx.roundRect(-11.4 * zoom, -10.8 * zoom, 19.6 * zoom, 7.4 * zoom, [2.4 * zoom, 2.8 * zoom, 1.5 * zoom, 1.5 * zoom]);
+    ctx.fill();
+    ctx.fillStyle = '#257a42';
+    ctx.beginPath();
+    ctx.roundRect(-10.8 * zoom, -10.5 * zoom, 14.5 * zoom, 4.5 * zoom, 1.6 * zoom);
+    ctx.fill();
+    ctx.fillStyle = '#f0cf6b';
+    ctx.fillRect(-10.8 * zoom, -6.2 * zoom, 18.2 * zoom, 1.5 * zoom);
+
+    // Front cutting deck shield
+    ctx.fillStyle = '#257a42';
+    ctx.beginPath();
+    ctx.roundRect(6.2 * zoom, -4.6 * zoom, 7.4 * zoom, 3.0 * zoom, 1.2 * zoom);
+    ctx.fill();
+
+    // Engine cowling vents
+    if (showMid) {
+      ctx.strokeStyle = '#10361d';
+      ctx.lineWidth = 0.85 * zoom;
+      ctx.beginPath();
+      for (let v = 0; v < 3; v++) {
+        ctx.moveTo((-9.4 + v * 1.6) * zoom, -9.4 * zoom);
+        ctx.lineTo((-9.4 + v * 1.6) * zoom, -7.2 * zoom);
+      }
+      ctx.stroke();
+    }
+
+    // Protective black ROPS rollbar + pulsing amber beacon
+    ctx.strokeStyle = '#202623';
+    ctx.lineWidth = 1.6 * zoom;
+    ctx.beginPath();
+    ctx.moveTo(-6.6 * zoom, -10.4 * zoom);
+    ctx.lineTo(-6.6 * zoom, -22.2 * zoom);
+    ctx.lineTo(-2.8 * zoom, -22.2 * zoom);
+    ctx.stroke();
+
+    const duskBoost = tod > 0.65 ? 0.25 : 0;
+    ctx.fillStyle = `rgba(255, 190, 20, ${(0.18 + beaconPulse * 0.26 + duskBoost).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(-5.6 * zoom, -23.0 * zoom, (2.6 + beaconPulse * 1.4) * zoom, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffbe14';
+    ctx.beginPath();
+    ctx.roundRect(-6.4 * zoom, -23.8 * zoom, 1.6 * zoom, 1.6 * zoom, 0.5 * zoom);
+    ctx.fill();
+
+    // Twin hydraulic drive levers
+    ctx.strokeStyle = '#2b332f';
+    ctx.lineWidth = 1.15 * zoom;
+    ctx.beginPath();
+    ctx.moveTo(2.4 * zoom, -9.8 * zoom);
+    ctx.lineTo(1.2 * zoom, -14.8 * zoom);
+    ctx.moveTo(3.8 * zoom, -9.8 * zoom);
+    ctx.lineTo(2.8 * zoom, -14.6 * zoom);
+    ctx.stroke();
+
+    // Seated operator in denim overalls, green polo & straw sunhat
     ctx.fillStyle = '#2d7a47';
     ctx.beginPath();
-    ctx.roundRect(-5.8 * zoom, gy - 16.5 * zoom, 8.2 * zoom, 8.5 * zoom, 2.4 * zoom);
+    ctx.roundRect(-4.6 * zoom, -17.4 * zoom, 6.4 * zoom, 6.6 * zoom, 2.0 * zoom);
     ctx.fill();
     ctx.fillStyle = '#355380';
-    ctx.fillRect(-4.6 * zoom, gy - 15.5 * zoom, 1.6 * zoom, 7.2 * zoom);
-    ctx.fillRect(-1.4 * zoom, gy - 15.5 * zoom, 1.6 * zoom, 7.2 * zoom);
+    ctx.fillRect(-3.8 * zoom, -16.6 * zoom, 1.5 * zoom, 5.6 * zoom);
+    ctx.fillRect(-1.0 * zoom, -16.6 * zoom, 1.5 * zoom, 5.6 * zoom);
+    ctx.fillRect(-4.2 * zoom, -13.2 * zoom, 5.8 * zoom, 2.4 * zoom);
+
+    // Hands on levers
+    ctx.strokeStyle = '#f2c6a0';
+    ctx.lineWidth = 1.75 * zoom;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-0.4 * zoom, -15.4 * zoom);
+    ctx.lineTo(2.2 * zoom, -14.2 * zoom);
+    ctx.stroke();
 
     ctx.fillStyle = '#f2c6a0';
     ctx.beginPath();
-    ctx.arc(-1.4 * zoom, gy - 19.8 * zoom, 3.3 * zoom, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#1f5e34';
-    ctx.beginPath();
-    ctx.arc(-1.4 * zoom, gy - 20.6 * zoom, 3.4 * zoom, Math.PI, 0);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(1.1 * zoom, gy - 20.4 * zoom, 2.4 * zoom, 0.8 * zoom, 0.08, 0, Math.PI * 2);
+    ctx.arc(-1.0 * zoom, -19.8 * zoom, 2.9 * zoom, 0, Math.PI * 2);
     ctx.fill();
 
-    const vib = moving ? Math.sin(phase * 3.5) * 0.5 * zoom : 0;
-    const hx = 3.2 * zoom;
-    const hy = gy - 11.5 * zoom + vib;
-    ctx.strokeStyle = '#f2c6a0';
-    ctx.lineWidth = 2 * zoom;
-    ctx.lineCap = 'round';
+    // Wide-brim straw sunhat + green band
+    ctx.fillStyle = '#e6cf8b';
     ctx.beginPath();
-    ctx.moveTo(0.2 * zoom, gy - 14.5 * zoom);
-    ctx.lineTo(hx, hy);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#cfd8de';
-    ctx.lineWidth = 1.5 * zoom;
-    ctx.beginPath();
-    ctx.moveTo(hx, hy);
-    ctx.lineTo(9.5 * zoom, -3.5 * zoom + vib * 0.5);
-    ctx.stroke();
-    ctx.fillStyle = '#252b28';
-    ctx.beginPath();
-    ctx.roundRect(4.2 * zoom, -7.8 * zoom + vib * 0.4, 4.6 * zoom, 3.8 * zoom, 1.2 * zoom);
+    ctx.ellipse(-0.9 * zoom, -21.0 * zoom, 4.9 * zoom, 1.15 * zoom, 0.04, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#cf342b';
     ctx.beginPath();
-    ctx.roundRect(7.5 * zoom, -5.2 * zoom + vib * 0.4, 8.2 * zoom, 3.8 * zoom, 1.4 * zoom);
+    ctx.arc(-0.9 * zoom, -21.0 * zoom, 2.75 * zoom, Math.PI, 0);
     ctx.fill();
-    ctx.fillStyle = '#1a1f1c';
-    ctx.beginPath();
-    ctx.arc(8.6 * zoom, -1.6 * zoom, 1.8 * zoom, 0, Math.PI * 2);
-    ctx.arc(14.5 * zoom, -1.6 * zoom, 1.8 * zoom, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillStyle = '#257a42';
+    ctx.fillRect(-3.5 * zoom, -21.7 * zoom, 5.2 * zoom, 0.75 * zoom);
 
     if (moving) {
-      ctx.fillStyle = '#7ef28d';
+      ctx.fillStyle = '#a3f78b';
       for (let i = 0; i < 4; i++) {
-        const ft = (s.animPhase * 4.5 + i * 0.25) % 1;
-        const cx = (7.2 - ft * 6.5) * zoom;
-        const cy = (-3.2 - Math.sin(ft * Math.PI) * 4.2) * zoom;
+        const ft = ((s.animPhase || 0) * 4.5 + i * 0.25) % 1;
+        const cx = (10.2 - ft * 7.2) * zoom;
+        const cy = (-2.6 - Math.sin(ft * Math.PI) * 4.4) * zoom;
         ctx.globalAlpha = 1 - ft;
         ctx.fillRect(cx, cy, 1.5 * zoom, 1.5 * zoom);
       }
       ctx.globalAlpha = 1;
     }
+
+    drawVehicleLights(ctx, 11.8 * zoom, -6.4 * zoom, -11.5 * zoom, -6.8 * zoom, zoom, tod, 15);
   } else if (s.role === 'caddy') {
     const gy = -bob;
+    const bagSway = moving ? Math.sin(phase) * 0.7 : Math.sin(phase * 0.4) * 0.15;
+
     const drawLeg = (hx: number, fx: number, dark: boolean) => {
-      ctx.strokeStyle = dark ? '#bfb69b' : '#ded6be';
+      ctx.strokeStyle = dark ? '#dcd8ca' : '#f4f1e6';
       ctx.lineWidth = 2.6 * zoom;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(hx, gy - 9 * zoom);
       ctx.lineTo((hx + fx) * 0.5 + 0.5 * zoom, gy - 4.4 * zoom);
-      ctx.lineTo(fx, gy - 1 * zoom);
+      ctx.lineTo(fx, gy - 1.1 * zoom);
       ctx.stroke();
       ctx.fillStyle = '#2b332d';
       ctx.beginPath();
-      ctx.ellipse(fx + 0.8 * zoom, gy - 0.5 * zoom, 2.2 * zoom, 1.1 * zoom, 0, 0, Math.PI * 2);
+      ctx.ellipse(fx + 0.8 * zoom, gy - 0.65 * zoom, 2.2 * zoom, 1.05 * zoom, 0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(fx - 1.2 * zoom, gy - 0.25 * zoom, 4.0 * zoom, 0.55 * zoom);
     };
     drawLeg(-1.6 * zoom, -1.6 * zoom - stride * 0.65, true);
     drawLeg(1.6 * zoom, 1.6 * zoom + stride * 0.65, false);
 
-    ctx.fillStyle = '#f2efe4';
-    ctx.beginPath();
-    ctx.roundRect(-4.2 * zoom, gy - 17.5 * zoom, 8.4 * zoom, 8.8 * zoom, 2.5 * zoom);
-    ctx.fill();
-    ctx.fillStyle = '#246b3e';
-    ctx.fillRect(-3.6 * zoom, gy - 16 * zoom, 7.2 * zoom, 5.2 * zoom);
+    // Oversized Masters tour staff bag slung diagonally across back
+    drawGolfBag(
+      ctx,
+      -4.4 * zoom,
+      gy - 12.8 * zoom,
+      -0.3 + bagSway * 0.08,
+      zoom * 1.12,
+      '#1c5432',
+      '#d93838',
+      false,
+      false,
+      true,
+      bagSway
+    );
 
-    ctx.strokeStyle = '#7d4b24';
-    ctx.lineWidth = 3.4 * zoom;
+    // White jumpsuit torso + forest-green numbered bib with gold trim
+    ctx.fillStyle = '#f4f1e6';
+    ctx.beginPath();
+    ctx.roundRect(-4.2 * zoom, gy - 17.6 * zoom, 8.4 * zoom, 9.0 * zoom, 2.5 * zoom);
+    ctx.fill();
+    ctx.fillStyle = '#1f6639';
+    ctx.fillRect(-3.5 * zoom, gy - 16.0 * zoom, 7.0 * zoom, 5.5 * zoom);
+    if (showMid) {
+      ctx.strokeStyle = '#e8c456';
+      ctx.lineWidth = 0.7 * zoom;
+      ctx.strokeRect(-3.5 * zoom, gy - 16.0 * zoom, 7.0 * zoom, 5.5 * zoom);
+
+      // Un-mirrored bib number (never flipped horizontally when dir === -1)
+      const bibNum = String(10 + (hashId(s.id || s.name) % 89));
+      ctx.save();
+      ctx.translate(0.2 * zoom, gy - 12.1 * zoom);
+      ctx.scale(dir, 1);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `700 ${Math.max(5, Math.round(4.6 * zoom))}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(bibNum, 0, 0);
+      ctx.restore();
+    }
+
+    // Swinging front arm holding strap / yardage book
+    const armSw = moving ? -stride * 0.45 : 0;
+    const hx = 2.6 * zoom + armSw;
+    const hy = gy - 11.4 * zoom;
+    ctx.strokeStyle = '#f4f1e6';
+    ctx.lineWidth = 2.1 * zoom;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(-4.8 * zoom, gy - 9 * zoom);
-    ctx.lineTo(-1.8 * zoom, gy - 20.5 * zoom);
+    ctx.moveTo(2.4 * zoom, gy - 15.6 * zoom);
+    ctx.lineTo(hx, hy);
     ctx.stroke();
-    ctx.strokeStyle = '#d4dde0';
-    ctx.lineWidth = 1.2 * zoom;
+    ctx.fillStyle = '#f5cfa8';
     ctx.beginPath();
-    ctx.moveTo(-1.8 * zoom, gy - 20.5 * zoom);
-    ctx.lineTo(-0.5 * zoom, gy - 23.2 * zoom);
-    ctx.moveTo(-2.4 * zoom, gy - 20.5 * zoom);
-    ctx.lineTo(-3.2 * zoom, gy - 23.5 * zoom);
-    ctx.stroke();
+    ctx.arc(hx, hy, 1.15 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+    if (showFine) {
+      ctx.fillStyle = '#255e3b';
+      ctx.fillRect(hx - 0.5 * zoom, hy + 0.2 * zoom, 1.8 * zoom, 2.4 * zoom);
+    }
 
+    // Head + Masters green brimmed cap
     ctx.fillStyle = '#f5cfa8';
     ctx.beginPath();
     ctx.arc(0.4 * zoom, gy - 20.8 * zoom, 3.3 * zoom, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#246b3e';
+    ctx.fillStyle = '#1f6639';
     ctx.beginPath();
     ctx.arc(0.4 * zoom, gy - 21.6 * zoom, 3.4 * zoom, Math.PI, 0);
     ctx.fill();
-  } else {
-    const gy = -bob;
-    const drawLeg = (hx: number, fx: number, dark: boolean) => {
-      ctx.strokeStyle = dark ? '#bfb69b' : '#ded6be';
-      ctx.lineWidth = 2.6 * zoom;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(hx, gy - 9 * zoom);
-      ctx.lineTo((hx + fx) * 0.5 + 0.5 * zoom, gy - 4.4 * zoom);
-      ctx.lineTo(fx, gy - 1 * zoom);
-      ctx.stroke();
-      ctx.fillStyle = '#241c15';
-      ctx.beginPath();
-      ctx.ellipse(fx + 0.8 * zoom, gy - 0.5 * zoom, 2.2 * zoom, 1.1 * zoom, 0, 0, Math.PI * 2);
-      ctx.fill();
-    };
-    drawLeg(-1.6 * zoom, -1.6 * zoom - stride * 0.65, true);
-    drawLeg(1.6 * zoom, 1.6 * zoom + stride * 0.65, false);
-
-    ctx.fillStyle = '#1f3e78';
     ctx.beginPath();
-    ctx.roundRect(-4.2 * zoom, gy - 17.5 * zoom, 8.4 * zoom, 8.8 * zoom, 2.5 * zoom);
+    ctx.ellipse(2.7 * zoom, gy - 21.4 * zoom, 2.5 * zoom, 0.8 * zoom, 0.08, 0, Math.PI * 2);
+    ctx.fill();
+    if (showMid) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(1.2 * zoom, gy - 23.0 * zoom, 1.2 * zoom, 0.9 * zoom);
+    }
+  } else {
+    // Course Marshal: Sleek Open-Top Course Patrol Cart
+    const bounce = moving ? Math.sin(phase * 2.2) * 0.75 * zoom : 0;
+    if (moving && showMid) {
+      drawMotionPuffs(ctx, -12.5 * zoom, -1.6 * zoom, (s.animPhase || 0) * 2.2, zoom, '228, 222, 204', 2);
+    }
+
+    drawSpokedWheel(ctx, -8.0 * zoom, -2.6 * zoom, 3.2 * zoom, wheelAng, zoom, '#e6eef5', 5);
+    drawSpokedWheel(ctx, 7.6 * zoom, -2.6 * zoom, 3.2 * zoom, wheelAng, zoom, '#e6eef5', 5);
+
+    ctx.translate(0, -bounce);
+
+    // Rear whip antenna pole & fluttering yellow/black checkered pace flag
+    const flagWave = Math.sin(phase * 1.8) * 1.1 * zoom;
+    ctx.strokeStyle = '#d4dce2';
+    ctx.lineWidth = Math.max(0.85, 0.95 * zoom);
+    ctx.beginPath();
+    ctx.moveTo(-10.8 * zoom, -9.8 * zoom);
+    ctx.lineTo(-11.4 * zoom, -24.5 * zoom);
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffd12e';
+    ctx.beginPath();
+    ctx.moveTo(-11.4 * zoom, -24.3 * zoom);
+    ctx.quadraticCurveTo(-14.2 * zoom, -24.6 * zoom + flagWave, -16.8 * zoom, -23.6 * zoom - flagWave * 0.6);
+    ctx.lineTo(-16.5 * zoom, -20.6 * zoom - flagWave * 0.4);
+    ctx.quadraticCurveTo(-13.8 * zoom, -21.2 * zoom + flagWave * 0.7, -11.4 * zoom, -20.8 * zoom);
+    ctx.closePath();
+    ctx.fill();
+    if (showMid) {
+      ctx.fillStyle = '#1f2428';
+      ctx.fillRect(-13.4 * zoom, -23.9 * zoom + flagWave * 0.3, 1.5 * zoom, 1.4 * zoom);
+      ctx.fillRect(-15.1 * zoom, -22.4 * zoom + flagWave * 0.1, 1.5 * zoom, 1.4 * zoom);
+    }
+
+    // Sleek navy & ivory open-top patrol body
+    ctx.fillStyle = '#1e3a6e';
+    ctx.beginPath();
+    ctx.roundRect(-12.2 * zoom, -10.8 * zoom, 24.4 * zoom, 8.2 * zoom, [2.5 * zoom, 4.5 * zoom, 2 * zoom, 2 * zoom]);
+    ctx.fill();
+    ctx.fillStyle = '#f5f2e8';
+    ctx.beginPath();
+    ctx.roundRect(-11.6 * zoom, -10.8 * zoom, 23.2 * zoom, 3.2 * zoom, [2 * zoom, 4 * zoom, 0, 0]);
+    ctx.fill();
+
+    // Gold marshal shield crest
+    if (showMid) {
+      ctx.fillStyle = '#f2d16b';
+      ctx.beginPath();
+      ctx.moveTo(-1.0 * zoom, -7.2 * zoom);
+      ctx.lineTo(1.4 * zoom, -7.2 * zoom);
+      ctx.lineTo(1.2 * zoom, -5.0 * zoom);
+      ctx.lineTo(0.2 * zoom, -4.1 * zoom);
+      ctx.lineTo(-0.8 * zoom, -5.0 * zoom);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Seat backrest & dash steering wheel
+    ctx.fillStyle = '#283142';
+    ctx.beginPath();
+    ctx.roundRect(-5.2 * zoom, -14.2 * zoom, 2.2 * zoom, 3.8 * zoom, 0.8 * zoom);
+    ctx.fill();
+    ctx.strokeStyle = '#222a33';
+    ctx.lineWidth = 1.2 * zoom;
+    ctx.beginPath();
+    ctx.moveTo(6.8 * zoom, -10.4 * zoom);
+    ctx.lineTo(4.6 * zoom, -15.0 * zoom);
+    ctx.stroke();
+
+    // Short smoked sport windshield + glare + dash clipboard mount
+    ctx.fillStyle = 'rgba(40, 62, 88, 0.55)';
+    ctx.beginPath();
+    ctx.moveTo(7.4 * zoom, -10.8 * zoom);
+    ctx.lineTo(5.6 * zoom, -16.8 * zoom);
+    ctx.lineTo(4.2 * zoom, -16.8 * zoom);
+    ctx.lineTo(5.8 * zoom, -10.8 * zoom);
+    ctx.closePath();
+    ctx.fill();
+    if (showMid) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.lineWidth = 0.7 * zoom;
+      ctx.beginPath();
+      ctx.moveTo(6.4 * zoom, -12.0 * zoom);
+      ctx.lineTo(5.2 * zoom, -15.8 * zoom);
+      ctx.stroke();
+      ctx.fillStyle = '#c99352';
+      ctx.fillRect(6.4 * zoom, -12.6 * zoom, 2.1 * zoom, 1.5 * zoom);
+    }
+
+    // Uniformed marshal seated inside: navy blazer, crisp white collar, badge, binoculars
+    ctx.fillStyle = '#1e3a6e';
+    ctx.beginPath();
+    ctx.roundRect(-3.6 * zoom, -17.4 * zoom, 6.8 * zoom, 6.8 * zoom, 2.0 * zoom);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.moveTo(-1.2 * zoom, gy - 17.4 * zoom);
-    ctx.lineTo(0.8 * zoom, gy - 14.5 * zoom);
-    ctx.lineTo(2.4 * zoom, gy - 17.4 * zoom);
+    ctx.moveTo(-0.8 * zoom, -17.3 * zoom);
+    ctx.lineTo(0.8 * zoom, -15.0 * zoom);
+    ctx.lineTo(2.2 * zoom, -17.3 * zoom);
     ctx.closePath();
     ctx.fill();
     ctx.fillStyle = '#f2d16b';
     ctx.beginPath();
-    ctx.arc(0.8 * zoom, gy - 12.2 * zoom, 0.8 * zoom, 0, Math.PI * 2);
+    ctx.arc(-1.6 * zoom, -14.2 * zoom, 0.75 * zoom, 0, Math.PI * 2);
     ctx.fill();
+    if (showMid) {
+      ctx.fillStyle = '#1c2126';
+      ctx.fillRect(0.2 * zoom, -14.6 * zoom, 1.2 * zoom, 1.8 * zoom);
+      ctx.fillRect(1.6 * zoom, -14.6 * zoom, 1.2 * zoom, 1.8 * zoom);
+    }
 
-    ctx.fillStyle = '#f5cfa8';
-    ctx.beginPath();
-    ctx.arc(0.3 * zoom, gy - 20.8 * zoom, 3.4 * zoom, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(0.3 * zoom, gy - 21.6 * zoom, 3.5 * zoom, Math.PI, 0);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(2.7 * zoom, gy - 21.4 * zoom, 2.6 * zoom, 0.85 * zoom, 0.08, 0, Math.PI * 2);
-    ctx.fill();
-
-    const swing = moving ? -stride * 0.45 : 0;
-    const hx = 3.2 * zoom + swing;
-    const hy = gy - 11 * zoom;
-    ctx.strokeStyle = '#1f3e78';
-    ctx.lineWidth = 2 * zoom;
+    // Left arm on wheel + right arm holding pace baton waving gently when idle/patrolling
+    ctx.strokeStyle = '#1e3a6e';
+    ctx.lineWidth = 1.65 * zoom;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(2.4 * zoom, gy - 15.5 * zoom);
-    ctx.lineTo(hx, hy);
+    ctx.moveTo(2.0 * zoom, -15.6 * zoom);
+    ctx.lineTo(4.6 * zoom, -14.8 * zoom);
     ctx.stroke();
 
-    ctx.fillStyle = '#c99352';
-    ctx.fillRect(hx - 0.5 * zoom, hy - 1.5 * zoom, 3.2 * zoom, 4 * zoom);
+    const waveAng = moving ? 0.35 + Math.sin(phase * 1.4) * 0.25 : -0.55 + Math.sin((s.animPhase || 0) * 5.2) * 0.45;
+    const handX = 0.6 * zoom + Math.cos(waveAng) * 3.8 * zoom;
+    const handY = -15.2 * zoom + Math.sin(waveAng) * 3.8 * zoom;
+    ctx.strokeStyle = '#244580';
+    ctx.beginPath();
+    ctx.moveTo(-0.2 * zoom, -15.6 * zoom);
+    ctx.lineTo(handX, handY);
+    ctx.stroke();
+    ctx.strokeStyle = '#ffdf6b';
+    ctx.lineWidth = Math.max(0.95, 1.15 * zoom);
+    ctx.beginPath();
+    ctx.moveTo(handX, handY);
+    ctx.lineTo(handX + Math.cos(waveAng - 0.3) * 2.8 * zoom, handY + Math.sin(waveAng - 0.3) * 2.8 * zoom);
+    ctx.stroke();
+
+    // Head + peaked white-top marshal cap with dark brim
+    ctx.fillStyle = '#f5cfa8';
+    ctx.beginPath();
+    ctx.arc(0.1 * zoom, -19.8 * zoom, 2.95 * zoom, 0, Math.PI * 2);
+    ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(hx, hy - 0.8 * zoom, 2.2 * zoom, 2.6 * zoom);
+    ctx.beginPath();
+    ctx.arc(0.1 * zoom, -20.6 * zoom, 3.1 * zoom, Math.PI, 0);
+    ctx.fill();
+    ctx.fillStyle = '#1e2c44';
+    ctx.fillRect(-2.9 * zoom, -20.9 * zoom, 6.0 * zoom, 0.8 * zoom);
+    ctx.beginPath();
+    ctx.ellipse(2.4 * zoom, -20.4 * zoom, 2.3 * zoom, 0.75 * zoom, 0.08, 0, Math.PI * 2);
+    ctx.fill();
+
+    drawVehicleLights(ctx, 12.0 * zoom, -7.6 * zoom, -12.0 * zoom, -7.4 * zoom, zoom, tod, 17);
   }
 
   ctx.restore();
@@ -2243,6 +3727,9 @@ function drawSelectionOverlay(
   ctx.restore();
 }
 
+let lastPmPhase: PlayModeState['phase'] | null = null;
+let pmPhaseStartSec = 0;
+
 function drawPlayModeOverlay(
   ctx: CanvasRenderingContext2D,
   state: GameState,
@@ -2252,92 +3739,253 @@ function drawPlayModeOverlay(
   timeSec: number
 ): void {
   const pm = state.playMode;
+  if (pm.phase !== lastPmPhase) {
+    lastPmPhase = pm.phase;
+    pmPhaseStartSec = timeSec;
+  } else if (timeSec < pmPhaseStartSec) {
+    pmPhaseStartSec = timeSec;
+  }
+  const phaseAge = Math.max(0, timeSec - pmPhaseStartSec);
   const club = CLUBS[pm.selectedClubIndex];
   const ballE = getInterpolatedElevation(state, pm.ballX, pm.ballY);
   const aimE = getInterpolatedElevation(state, pm.aimX, pm.aimY);
   const bPos = gridToScreen(pm.ballX, pm.ballY, ballE, cam, w, h);
   const aPos = gridToScreen(pm.aimX, pm.aimY, aimE, cam, w, h);
 
-  if (pm.phase !== 'ball_in_motion') {
+  {
     const zoom = cam.zoom;
     const dir = aPos.sx >= bPos.sx ? 1 : -1;
     const px = bPos.sx - dir * 10 * zoom;
     const py = bPos.sy - 2 * zoom;
+    const heroSpec: GolferCharacterSpec = {
+      id: 'player_hero',
+      name: state.playerProfile.name || 'Tour Pro',
+      gender: 'male',
+      personality: 'Pro',
+      shirtColor: '#1b6e3f',
+      pantsColor: '#e2dac4',
+      skinColor: '#f2c8a2',
+      hatColor: '#ffffff',
+      isPlayerHero: true,
+    };
+    const heroClubType: GolferPose['clubType'] = club.isPutter
+      ? 'putter'
+      : club.id === 'driver' || club.id === '3wood'
+      ? 'wood'
+      : club.id === 'pw' || club.id === 'sw'
+      ? 'wedge'
+      : 'iron';
+    const isPutt = heroClubType === 'putter';
+
+    let heroPose: GolferPose = {
+      bodyY: 0,
+      torsoLean: 0.14,
+      torsoTwist: 0,
+      headPitch: 0.22,
+      headTurn: 0,
+      backFootX: -2.5,
+      backFootY: 0,
+      backKneeX: -1.7,
+      backKneeY: -4.8,
+      backToeLift: 0,
+      frontFootX: 2.5,
+      frontFootY: 0,
+      frontKneeX: 2.6,
+      frontKneeY: -4.8,
+      frontToeLift: 0,
+      frontArmAng: 1.12,
+      frontElbowBend: 0.22,
+      backArmAng: 1.48,
+      backElbowBend: 0.2,
+      twoHandGrip: true,
+      clubMode: 'grip',
+      clubAng: 0.94,
+      clubType: heroClubType,
+      bagMode: 'ground_stand',
+      sway: 0,
+    };
+
+    const lastScore = pm.scores[pm.scores.length - 1];
+    const underOrPar = !lastScore || lastScore.strokes <= lastScore.par;
+    const isCelebHop =
+      (pm.phase === 'hole_complete' || pm.phase === 'round_complete') && underOrPar;
+    const celebHop = isCelebHop ? Math.abs(Math.sin(timeSec * 8.5)) * 4.5 * zoom : 0;
+
+    if (pm.phase === 'aiming') {
+      const waggle = Math.sin(timeSec * 5.2);
+      heroPose = {
+        ...heroPose,
+        bodyY: Math.sin(timeSec * 2.1) * 0.25 * zoom,
+        headTurn: Math.max(0, Math.sin(timeSec * 1.4)) * 0.55,
+        clubAng: 0.94 + waggle * 0.08,
+        sway: waggle * 0.14,
+      };
+    } else if (pm.phase === 'swing_power') {
+      const m = clamp01(pm.swingMeter);
+      const topAng = isPutt ? 1.9 : 3.75;
+      const clubAng = lerpNum(0.95, topAng, m);
+      const armAng = clamp01((clubAng - 0.3) / 3.4) * 1.65 + 0.75;
+      heroPose = {
+        ...heroPose,
+        torsoLean: 0.13,
+        torsoTwist: -0.78 * m,
+        headPitch: 0.26,
+        frontFootY: m > 0.75 ? -0.45 * ((m - 0.75) / 0.25) : 0,
+        frontToeLift: m > 0.75 ? 0.25 * ((m - 0.75) / 0.25) : 0,
+        frontArmAng: armAng,
+        frontElbowBend: 0.16,
+        clubAng,
+        sway: -m * 0.3,
+      };
+    } else if (pm.phase === 'swing_accuracy') {
+      const lp = clamp01((pm.lockedPower - 0.3) / 0.8);
+      const topAng = isPutt ? 1.85 : lerpNum(2.2, 3.75, lp);
+      const slotShift = Math.abs(pm.swingMeter - 0.5) * 0.35;
+      const clubAng = topAng - (1 - Math.abs(pm.swingMeter - 0.5) * 2) * (isPutt ? 0.3 : 0.65);
+      const armAng = clamp01((clubAng - 0.3) / 3.4) * 1.65 + 0.75;
+      heroPose = {
+        ...heroPose,
+        torsoLean: 0.13,
+        torsoTwist: -0.78 * lp + (1 - slotShift) * 0.18,
+        headPitch: 0.28,
+        frontArmAng: armAng,
+        frontElbowBend: 0.18,
+        clubAng,
+        sway: -0.22,
+      };
+    } else if (pm.phase === 'ball_in_motion') {
+      const lp = clamp01((pm.lockedPower - 0.3) / 0.8);
+      const topAng = isPutt ? 1.7 : lerpNum(2.4, 3.55, lp);
+      const finAng = isPutt ? 0.25 : -1.55;
+      const isPerfect = Math.abs(pm.lockedAccuracy) < 0.14;
+
+      if (phaseAge < 0.16) {
+        const t = smoothstep(phaseAge / 0.16);
+        const clubAng = lerpNum(topAng, finAng, t);
+        const torsoTwist = lerpNum(-0.7, 0.85, t);
+        heroPose = {
+          ...heroPose,
+          torsoLean: lerpNum(0.13, -0.02, t),
+          torsoTwist,
+          headPitch: lerpNum(0.24, -0.32, t),
+          backKneeX: lerpNum(-1.7, -0.8, t),
+          backToeLift: 0.85 * t,
+          frontArmAng: lerpNum(1.75, -1.15, t),
+          frontElbowBend: lerpNum(0.18, 0.48, t),
+          clubAng,
+          sway: torsoTwist * 0.4,
+          swingBlur: isPutt
+            ? undefined
+            : {
+                radius: 15.5 * zoom,
+                startAng: clubAng,
+                endAng: clubAng + 1.0,
+                alpha: Math.sin(t * Math.PI) * 0.88,
+                perfect: isPerfect,
+              },
+        };
+      } else if (phaseAge < 0.95) {
+        heroPose = {
+          ...heroPose,
+          torsoLean: -0.02,
+          torsoTwist: 0.85,
+          headPitch: -0.32,
+          headTurn: 0.35,
+          backKneeX: -0.8,
+          backToeLift: 0.85,
+          frontArmAng: -1.15,
+          frontElbowBend: 0.48,
+          clubAng: finAng,
+          sway: 0.28,
+          swingBlur:
+            !isPutt && phaseAge < 0.24
+              ? {
+                  radius: 15.5 * zoom,
+                  startAng: finAng,
+                  endAng: finAng + 0.9,
+                  alpha: (1 - (phaseAge - 0.16) / 0.08) * 0.45,
+                  perfect: isPerfect,
+                }
+              : undefined,
+        };
+      } else {
+        const rt = smoothstep((phaseAge - 0.95) / 0.45);
+        heroPose = {
+          ...heroPose,
+          torsoLean: lerpNum(-0.02, 0.02, rt),
+          torsoTwist: lerpNum(0.85, 0.16, rt),
+          headPitch: -0.32,
+          headTurn: lerpNum(0.35, 0.62, rt),
+          backKneeX: lerpNum(-0.8, -1.3, rt),
+          backToeLift: lerpNum(0.85, 0.06, rt),
+          frontArmAng: lerpNum(-1.15, -1.78, rt),
+          frontElbowBend: lerpNum(0.48, 1.65, rt),
+          backArmAng: lerpNum(-0.9, 1.4, rt),
+          backElbowBend: 0.22,
+          twoHandGrip: rt < 0.4,
+          clubMode: rt < 0.4 ? 'grip' : 'carry_trail',
+          clubAng: lerpNum(finAng, 1.25, rt),
+          sway: Math.sin(timeSec * 2.1) * 0.15,
+        };
+      }
+    } else if (pm.phase === 'hole_complete' || pm.phase === 'round_complete') {
+      if (underOrPar) {
+        const sway = Math.sin(timeSec * 8.5);
+        heroPose = {
+          ...heroPose,
+          bodyY: -celebHop,
+          torsoLean: -0.05,
+          headPitch: -0.24,
+          frontArmAng: -1.68 + sway * 0.18,
+          frontElbowBend: 0.36,
+          backArmAng: -2.08 - sway * 0.14,
+          backElbowBend: 0.25,
+          twoHandGrip: false,
+          clubMode: 'raise_celebrate',
+          clubAng: -1.38 + sway * 0.12,
+          sway,
+          celebrateSparkles: 0.9,
+        };
+      } else {
+        const shake = Math.sin(timeSec * 5.2) * 0.35;
+        heroPose = {
+          ...heroPose,
+          torsoLean: 0.16,
+          headPitch: 0.3,
+          headTurn: shake,
+          frontArmAng: 1.42,
+          frontElbowBend: 0.26,
+          backArmAng: 1.62,
+          backElbowBend: 0.22,
+          twoHandGrip: false,
+          clubMode: 'carry_trail',
+          clubAng: 1.42,
+          sway: shake * 0.25,
+        };
+      }
+    }
 
     ctx.save();
+    const hopScale = isCelebHop ? 1 - (celebHop / (4.5 * Math.max(0.01, zoom))) * 0.22 : 1;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
     ctx.beginPath();
-    ctx.ellipse(px, py + 2 * zoom, 8 * zoom, 3.6 * zoom, 0, 0, Math.PI * 2);
+    ctx.ellipse(px + 1.2 * zoom, py + 2.0 * zoom, 8.2 * zoom * hopScale, 3.6 * zoom * hopScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.translate(px, py);
     ctx.scale(dir, 1);
-
-    ctx.fillStyle = '#dcd4bd';
-    ctx.fillRect(-3.4 * zoom, -10.5 * zoom, 2.8 * zoom, 10 * zoom);
-    ctx.fillRect(0.8 * zoom, -10.5 * zoom, 2.8 * zoom, 10 * zoom);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(-3.8 * zoom, -1.2 * zoom, 3.6 * zoom, 1.8 * zoom);
-    ctx.fillRect(0.6 * zoom, -1.2 * zoom, 3.6 * zoom, 1.8 * zoom);
-
-    ctx.fillStyle = '#1b6e3f';
-    ctx.beginPath();
-    ctx.roundRect(-4.6 * zoom, -19.5 * zoom, 9.2 * zoom, 9.4 * zoom, 2.5 * zoom);
-    ctx.fill();
-    ctx.fillStyle = '#f0cf6b';
-    ctx.fillRect(-2 * zoom, -19.5 * zoom, 4 * zoom, 1.8 * zoom);
-
-    ctx.fillStyle = '#f2c8a2';
-    ctx.beginPath();
-    ctx.arc(0.4 * zoom, -23 * zoom, 3.8 * zoom, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(0.4 * zoom, -23.8 * zoom, 3.9 * zoom, Math.PI, 0);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(3 * zoom, -23.6 * zoom, 3.2 * zoom, 1 * zoom, 0.08, 0, Math.PI * 2);
-    ctx.fill();
-
-    const clubAng =
-      pm.phase === 'swing_power'
-        ? 0.55 - pm.swingMeter * 2.4
-        : pm.phase === 'swing_accuracy'
-        ? -1.85 + (1 - Math.abs(pm.swingMeter - 0.5) * 2) * 2.5
-        : 0.55;
-    const shX = 2.6 * zoom;
-    const shY = -17 * zoom;
-    const handX = shX + Math.cos(clubAng) * 5.8 * zoom;
-    const handY = shY + Math.sin(clubAng) * 5.8 * zoom;
-    const headX = handX + Math.cos(clubAng) * 14 * zoom;
-    const headY = handY + Math.sin(clubAng) * 14 * zoom;
-    ctx.strokeStyle = '#f2c8a2';
-    ctx.lineWidth = 2.2 * zoom;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(shX, shY);
-    ctx.lineTo(handX, handY);
-    ctx.stroke();
-    ctx.strokeStyle = '#e8eef2';
-    ctx.lineWidth = Math.max(1.4, 1.8 * zoom);
-    ctx.beginPath();
-    ctx.moveTo(handX, handY);
-    ctx.lineTo(headX, headY);
-    ctx.stroke();
-    ctx.fillStyle = '#20262b';
-    ctx.beginPath();
-    ctx.ellipse(headX, headY, 2.5 * zoom, 1.3 * zoom, clubAng, 0, Math.PI * 2);
-    ctx.fill();
-
+    drawGolferCharacter(ctx, heroSpec, heroPose, zoom);
     ctx.restore();
 
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#ffbe0b';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.arc(bPos.sx, bPos.sy, Math.max(4.5, 5.2 * cam.zoom), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    if (pm.phase === 'aiming' || pm.phase === 'swing_power' || pm.phase === 'swing_accuracy') {
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#ffbe0b';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(bPos.sx, bPos.sy, Math.max(4.5, 5.2 * cam.zoom), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
   }
 
   if (pm.phase === 'aiming' || pm.phase === 'swing_power' || pm.phase === 'swing_accuracy') {

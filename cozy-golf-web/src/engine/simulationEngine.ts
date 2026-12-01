@@ -1541,6 +1541,7 @@ function stepGolfers(state: GameState, dt: number): void {
           g.ballX = teeX;
           g.ballY = teeY;
           g.strokesOnHole = 0;
+          g.facing = Math.atan2(hole.flagY - g.ballY, hole.flagX - g.ballX);
           g.state = 'preparing_shot';
           g.stateTimer = 0.85;
 
@@ -1686,6 +1687,7 @@ function stepGolfers(state: GameState, dt: number): void {
           g.totalStrokes++;
           finishHoleForGolfer(state, g, hole);
         } else {
+          g.facing = Math.atan2(hole.flagY - g.ballY, hole.flagX - g.ballX);
           g.state = 'preparing_shot';
           g.stateTimer = 0.55;
         }

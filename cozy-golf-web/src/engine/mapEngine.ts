@@ -101,14 +101,19 @@ export function evaluateHole(state: GameState, hole: Hole): HoleRatings {
   const yards = Math.max(85, Math.round(routedDist * YARDS_PER_TILE));
   const par: 3 | 4 | 5 = yards <= 245 ? 3 : yards <= 455 ? 4 : 5;
 
-  const steps = Math.max(8, Math.ceil(straightDist * 2));
   let fairwayCount = 0;
   let sandCount = 0;
   let waterCount = 0;
   let directWaterCarry = 0;
+  let fescueCount = 0;
+  let pineStrawCount = 0;
+  let marshCount = 0;
+  let rockCount = 0;
+  let retainingWallCount = 0;
   let treeCount = 0;
   let flowerCount = 0;
   let landmarkCount = 0;
+  let scenicPropBeauty = 0;
   let elevVariance = 0;
   const teeElev = getTile(state, hole.teeX, hole.teeY)?.elevation ?? 1;
   const greenElev = getTile(state, hole.greenX, hole.greenY)?.elevation ?? 1;
@@ -118,55 +123,81 @@ export function evaluateHole(state: GameState, hole: Hole): HoleRatings {
   let rightFairway = 0;
   let doglegOffset = 0;
 
+  const segments: Array<[number, number, number, number]> =
+    hole.waypointX !== undefined && hole.waypointY !== undefined
+      ? [
+          [hole.teeX, hole.teeY, hole.waypointX, hole.waypointY],
+          [hole.waypointX, hole.waypointY, hole.greenX, hole.greenY],
+        ]
+      : [[hole.teeX, hole.teeY, hole.greenX, hole.greenY]];
+
   const visited = new Set<number>();
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const cx = Math.round(hole.teeX + dx * t);
-    const cy = Math.round(hole.teeY + dy * t);
-    const centerTile = getTile(state, cx, cy);
-    if (centerTile) {
-      elevVariance += Math.abs(centerTile.elevation - prevElev);
-      prevElev = centerTile.elevation;
-      if (centerTile.terrain === 'water') directWaterCarry++;
-    }
+  for (const [sx, sy, ex, ey] of segments) {
+    const segDx = ex - sx;
+    const segDy = ey - sy;
+    const segLen = Math.hypot(segDx, segDy);
+    const steps = Math.max(6, Math.ceil(segLen * 2));
 
-    let fairwayOffsetSum = 0;
-    let fairwayOffsetN = 0;
-    for (let oy = -4; oy <= 4; oy++) {
-      for (let ox = -4; ox <= 4; ox++) {
-        const tile = getTile(state, cx + ox, cy + oy);
-        if (!tile) continue;
-        const key = tile.y * state.mapWidth + tile.x;
-        if (visited.has(key)) continue;
-        visited.add(key);
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const cx = Math.round(sx + segDx * t);
+      const cy = Math.round(sy + segDy * t);
+      const centerTile = getTile(state, cx, cy);
+      if (centerTile) {
+        elevVariance += Math.abs(centerTile.elevation - prevElev);
+        prevElev = centerTile.elevation;
+        if (centerTile.terrain === 'water') directWaterCarry++;
+      }
 
-        if (tile.terrain === 'fairway') {
-          fairwayCount++;
-          if (straightDist > 0.1) {
-            const signedPerp = ((tile.x - hole.teeX) * dy - (tile.y - hole.teeY) * dx) / straightDist;
-            signedPerpSum += signedPerp;
-            if (signedPerp > 1.2) rightFairway++;
-            if (signedPerp < -1.2) leftFairway++;
-            fairwayOffsetSum += Math.abs(signedPerp);
-            fairwayOffsetN++;
+      let fairwayOffsetSum = 0;
+      let fairwayOffsetN = 0;
+      for (let oy = -4; oy <= 4; oy++) {
+        for (let ox = -4; ox <= 4; ox++) {
+          const tile = getTile(state, cx + ox, cy + oy);
+          if (!tile) continue;
+          const key = tile.y * state.mapWidth + tile.x;
+          if (visited.has(key)) continue;
+          visited.add(key);
+
+          if (tile.terrain === 'fairway') {
+            fairwayCount++;
+            if (straightDist > 0.1) {
+              const signedPerp = ((tile.y - hole.teeY) * dx - (tile.x - hole.teeX) * dy) / straightDist;
+              signedPerpSum += signedPerp;
+              if (signedPerp > 1.2) rightFairway++;
+              if (signedPerp < -1.2) leftFairway++;
+              fairwayOffsetSum += Math.abs(signedPerp);
+              fairwayOffsetN++;
+            }
+          } else if (tile.terrain === 'sand') {
+            sandCount++;
+          } else if (tile.terrain === 'water') {
+            waterCount++;
+          } else if (tile.terrain === 'flower') {
+            flowerCount++;
+          } else if (tile.terrain === 'fescue') {
+            fescueCount++;
+          } else if (tile.terrain === 'pine_straw') {
+            pineStrawCount++;
+          } else if (tile.terrain === 'marsh') {
+            marshCount++;
+          } else if (tile.terrain === 'rock') {
+            rockCount++;
+          } else if (tile.terrain === 'retaining_wall') {
+            retainingWallCount++;
           }
-        } else if (tile.terrain === 'sand') {
-          sandCount++;
-        } else if (tile.terrain === 'water') {
-          waterCount++;
-        } else if (tile.terrain === 'flower') {
-          flowerCount++;
-        }
 
-        if (tile.prop !== 'none') {
-          const pinfo = PROP_INFO[tile.prop];
-          if (pinfo.isTree) treeCount++;
-          if (pinfo.isLandmark) landmarkCount += tile.prop === 'grandstand' ? 1.5 : 1;
+          if (tile.prop !== 'none') {
+            const pinfo = PROP_INFO[tile.prop];
+            if (pinfo.isTree) treeCount++;
+            else if (pinfo.isLandmark) landmarkCount += tile.prop === 'grandstand' ? 1.5 : 1;
+            else if (pinfo.beauty > 0) scenicPropBeauty += pinfo.beauty;
+          }
         }
       }
-    }
-    if (fairwayOffsetN > 0) {
-      doglegOffset = Math.max(doglegOffset, fairwayOffsetSum / fairwayOffsetN);
+      if (fairwayOffsetN > 0) {
+        doglegOffset = Math.max(doglegOffset, fairwayOffsetSum / fairwayOffsetN);
+      }
     }
   }
 
@@ -179,11 +210,26 @@ export function evaluateHole(state: GameState, hole: Hole): HoleRatings {
     }
   }
 
+  const templateFeatureValid =
+    !hole.template || hole.template === 'classic'
+      ? false
+      : hole.template === 'water_carry'
+      ? waterCount > 0 || directWaterCarry > 0
+      : hole.template === 'bunker_gauntlet'
+      ? sandCount >= 3
+      : hole.template === 'elevated_ridge'
+      ? Math.abs(teeElev - greenElev) >= 1 || elevVariance >= 2
+      : hole.template === 'peninsula_green'
+      ? greenRingWater >= 4
+      : hole.template === 'island_green'
+      ? greenRingWater >= 10
+      : fairwayCount >= 3;
+
   const avgSignedPerp = fairwayCount > 0 ? signedPerpSum / fairwayCount : 0;
   let archetype: HoleArchetype = 'classic';
   if (greenRingWater >= 13 && hole.template !== 'peninsula_green') {
     archetype = 'island_green';
-  } else if (hole.template && hole.template !== 'classic' && TEMPLATE_TO_ARCHETYPE[hole.template]) {
+  } else if (templateFeatureValid && hole.template && TEMPLATE_TO_ARCHETYPE[hole.template]) {
     archetype = TEMPLATE_TO_ARCHETYPE[hole.template];
   } else if (greenRingWater >= 6) {
     archetype = 'peninsula_green';
@@ -204,12 +250,14 @@ export function evaluateHole(state: GameState, hole: Hole): HoleRatings {
   const idealYards = par === 3 ? 175 : par === 4 ? 375 : 535;
   const lengthScore = Math.max(25, Math.min(100, Math.round(95 - Math.abs(yards - idealYards) * 0.28)));
 
+  const naturalDiff = Math.min(14, fescueCount * 1.4 + pineStrawCount * 1.1 + marshCount * 2.8 + rockCount * 2.0);
   const rawDiff =
     22 +
     Math.min(26, sandCount * 4.5) +
     Math.min(28, waterCount * 3.8) +
     Math.min(18, treeCount * 1.4) +
-    Math.min(16, elevVariance * 4.2);
+    Math.min(16, elevVariance * 4.2) +
+    naturalDiff;
   const difficulty = Math.max(15, Math.min(100, Math.round(rawDiff)));
 
   const hasFairway = fairwayCount >= (par === 3 ? 1 : 5);
@@ -229,17 +277,23 @@ export function evaluateHole(state: GameState, hole: Hole): HoleRatings {
     (waterCount > 0 ? 14 : 0) +
     (elevVariance >= 2 ? 12 : elevVariance >= 1 ? 7 : 0) +
     (doglegOffset > 1.3 ? 16 : doglegOffset > 0.7 ? 9 : 0) +
+    (fescueCount + marshCount + rockCount > 0 ? 6 : 0) +
     archBonus +
     (hasFairway ? 16 : 4);
   const imagination = Math.max(20, Math.min(100, Math.round(16 + varietyBonus + Math.min(14, fairwayCount * 0.6))));
 
+  const naturalBeauty = Math.min(
+    18,
+    fescueCount * 1.3 + pineStrawCount * 1.1 + marshCount * 1.5 + rockCount * 1.6 + retainingWallCount * 1.5 + scenicPropBeauty * 0.45
+  );
   const rawBeauty =
     20 +
     Math.min(28, treeCount * 2.2) +
     Math.min(24, waterCount * 3.0) +
     Math.min(22, flowerCount * 5.0) +
     Math.min(22, landmarkCount * 14) +
-    Math.min(10, sandCount * 1.2);
+    Math.min(10, sandCount * 1.2) +
+    naturalBeauty;
   const beauty = Math.max(18, Math.min(100, Math.round(rawBeauty)));
 
   const weighted = lengthScore * 0.2 + difficulty * 0.22 + imagination * 0.3 + beauty * 0.28;
@@ -584,7 +638,17 @@ export function createHole(
 
   const teeTile = getTile(state, teeX, teeY);
   const greenTile = getTile(state, greenX, greenY);
-  if (!teeTile || !greenTile || !teeTile.owned || !greenTile.owned) return null;
+  if (
+    !teeTile ||
+    !greenTile ||
+    !teeTile.owned ||
+    !greenTile.owned ||
+    teeTile.buildingId ||
+    teeTile.terrain === 'water' ||
+    teeTile.holeId
+  ) {
+    return null;
+  }
 
   teeTile.terrain = 'tee';
   refundAndClearProp(state, teeTile);
@@ -644,7 +708,7 @@ export function createHole(
     const bt = getTile(state, cornerX, cornerY);
     if (bt && bt.owned && !bt.buildingId && bt.terrain === 'rough') {
       bt.terrain = 'sand';
-      bt.prop = 'none';
+      refundAndClearProp(state, bt);
     }
     const treeT = getTile(state, Math.round(cornerX - perpX * 1.4 * sign), Math.round(cornerY - perpY * 1.4 * sign));
     if (treeT && treeT.owned && !treeT.buildingId && treeT.terrain === 'rough' && treeT.prop === 'none') {
@@ -658,20 +722,27 @@ export function createHole(
         if (wt && wt.owned && !wt.buildingId && wt.terrain !== 'tee' && wt.terrain !== 'green') {
           wt.terrain = 'water';
           wt.elevation = 0;
-          wt.prop = 'none';
+          refundAndClearProp(state, wt);
         }
       }
     }
-    const maxComp = Math.max(Math.abs(dx), Math.abs(dy)) || 1;
-    const bx = greenX - Math.round((dx / maxComp) * 2);
-    const by = greenY - Math.round((dy / maxComp) * 2);
-    let bridgeT = getTile(state, bx, by);
+    let oxB = 0;
+    let oyB = 0;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      oxB = dx >= 0 ? -2 : 2;
+      oyB = Math.max(-1, Math.min(1, Math.round(-(dy / (Math.abs(dx) || 1)) * 2)));
+    } else {
+      oyB = dy >= 0 ? -2 : 2;
+      oxB = Math.max(-1, Math.min(1, Math.round(-(dx / (Math.abs(dy) || 1)) * 2)));
+    }
+    let bridgeT = getTile(state, greenX + oxB, greenY + oyB);
     if (!bridgeT || !bridgeT.owned || bridgeT.buildingId || bridgeT.terrain !== 'water') {
       let bestDist = Infinity;
       let fallback: Tile | null = null;
       for (let oy = -2; oy <= 2; oy++) {
         for (let ox = -2; ox <= 2; ox++) {
           if (Math.max(Math.abs(ox), Math.abs(oy)) !== 2) continue;
+          if (Math.abs(ox) === 2 && Math.abs(oy) === 2) continue;
           const wt = getTile(state, greenX + ox, greenY + oy);
           if (!wt || !wt.owned || wt.buildingId || wt.terrain !== 'water') continue;
           const d = Math.hypot(wt.x - teeX, wt.y - teeY);
@@ -700,7 +771,7 @@ export function createHole(
     const midT = getTile(state, Math.round(teeX + dx * 0.5), Math.round(teeY + dy * 0.5));
     if (midT && midT.owned && !midT.buildingId && midT.terrain !== 'green' && midT.terrain !== 'tee') {
       midT.terrain = 'sand';
-      midT.prop = 'none';
+      refundAndClearProp(state, midT);
     }
   } else if (template === 'double_dogleg') {
     const bend = Math.min(4.6, Math.max(2.2, dist * 0.32));
@@ -928,14 +999,33 @@ export function createHole(
 }
 
 export function deleteHoleById(state: GameState, holeId: number | string): boolean {
-  const idx = state.holes.findIndex((h) => h.id === holeId);
+  const targetId = String(holeId);
+  const idx = state.holes.findIndex((h) => String(h.id) === targetId);
   if (idx === -1) return false;
   state.holes.splice(idx, 1);
   for (const t of state.tiles) {
-    if (t.holeId === holeId) {
+    if (t.holeId != null && String(t.holeId) === targetId) {
       t.holeId = null;
       if (t.terrain === 'tee' || t.terrain === 'green') {
         t.terrain = 'rough';
+      }
+    }
+  }
+  state.balls = state.balls.filter((b) => String(b.holeId) !== targetId);
+  for (const g of state.golfers) {
+    if (g.currentHoleIndex > idx) {
+      g.currentHoleIndex--;
+    } else if (g.currentHoleIndex === idx) {
+      g.strokesOnHole = 0;
+      g.waypoints = undefined;
+      g.stateTimer = 0;
+      g.queuedAtTee = false;
+      if (state.holes.length > 0) {
+        g.currentHoleIndex = Math.min(idx, state.holes.length - 1);
+        g.state = 'walking_to_tee';
+      } else {
+        g.currentHoleIndex = 0;
+        g.state = 'leaving';
       }
     }
   }
@@ -1634,7 +1724,10 @@ export function deserializeState(raw: string): GameState | null {
       .map((rs, idx) => ({
         ...(rs as unknown as StaffMember),
         id: typeof rs.id === 'string' ? rs.id : `loaded_staff_${idx}`,
-        role: rs.role === 'drinkcart' || rs.role === 'marshal' ? rs.role : 'groundskeeper',
+        role:
+          rs.role === 'drinkcart' || rs.role === 'marshal' || rs.role === 'caddy'
+            ? rs.role
+            : 'groundskeeper',
         level: Math.max(1, Math.min(5, Math.round(Number(rs.level) || 1))),
         name: String(rs.name ?? 'Staff').slice(0, 40),
         x: Number(rs.x),
@@ -1642,6 +1735,7 @@ export function deserializeState(raw: string): GameState | null {
         targetX: Number.isFinite(Number(rs.targetX)) ? Number(rs.targetX) : Number(rs.x),
         targetY: Number.isFinite(Number(rs.targetY)) ? Number(rs.targetY) : Number(rs.y),
         wage: Number.isFinite(Number(rs.wage)) ? Math.max(0, Number(rs.wage)) : 75,
+        animPhase: Number.isFinite(Number(rs.animPhase)) ? Number(rs.animPhase) : 0,
       }));
 
     if (

@@ -354,9 +354,9 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
   }
 
   if (tool === 'hole_pro_tee') {
-    if (tile.buildingId || tile.terrain === 'water' || tile.terrain === 'green') {
+    if (tile.buildingId || tile.terrain === 'water' || tile.terrain === 'green' || tile.holeId || tile.terrain === 'tee') {
       audioEngine.playSfx('ui_wrong', state.settings);
-      return { changed: false, message: 'Place Championship Tee on clear land away from water & greens.' };
+      return { changed: false, message: 'Place Championship Tee on clear land away from water & existing holes.' };
     }
     if (state.holes.length === 0) {
       audioEngine.playSfx('ui_wrong', state.settings);
@@ -462,7 +462,7 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
           if (!ft.prop.startsWith('bridge')) refundAndClearProp(state, ft);
         } else {
           if (ft.elevation === 0) ft.elevation = 1;
-          if (terrain === 'fairway' || terrain === 'sand') {
+          if (terrain === 'fairway' || terrain === 'sand' || ft.prop.startsWith('bridge') || ft.prop === 'sailboat') {
             refundAndClearProp(state, ft);
           }
         }
@@ -554,8 +554,14 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
 
     const pinfo = PROP_INFO[prop];
     tile.prop = prop;
-    tile.variant = state.buildingRotation & 3;
-    tile.rot = state.buildingRotation & 3;
+    if (prop.startsWith('bridge')) {
+      const bRot = state.buildingRotation & 1 ? 1 : 2;
+      tile.variant = bRot;
+      tile.rot = bRot;
+    } else {
+      tile.variant = state.buildingRotation & 3;
+      tile.rot = state.buildingRotation & 3;
+    }
     if (pinfo.isLandmark && tile.terrain !== 'water' && tile.terrain !== 'rock') {
       tile.terrain = 'rough';
       if (tile.elevation < 1) tile.elevation = 1;
@@ -673,7 +679,7 @@ export function hireStaff(state: GameState, role: StaffRole): { ok: boolean; mes
 
   state.economy.cash -= hireCost;
   state.staff.push({
-    id: `staff_${Date.now().toString(36)}`,
+    id: `staff_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     role,
     level: 1,
     name,
@@ -734,6 +740,7 @@ export function upgradeBuilding(state: GameState, buildingId: string, silent = f
   }
   state.economy.cash -= cost;
   b.level = lv + 1;
+  recalculateAllHoles(state);
   if (!silent) audioEngine.playSfx('upgrade_building', state.settings);
   addNews(state, `${BUILDING_INFO[b.type].label} upgraded to Level ${b.level}!`, 'good');
   return { ok: true, message: `${BUILDING_INFO[b.type].label} upgraded to Level ${b.level}.` };
@@ -757,6 +764,7 @@ export function demolishBuilding(state: GameState, buildingId: string): { ok: bo
   }
   state.buildings.splice(idx, 1);
   if (state.selectedEntityId === b.id) state.selectedEntityId = null;
+  if (state.movingBuildingId === b.id) state.movingBuildingId = null;
   recalculateAllHoles(state);
   audioEngine.playSfx('demolish_building', state.settings);
   return { ok: true, message: `Sold ${BUILDING_INFO[b.type].label} (+$${refund.toLocaleString()}).` };

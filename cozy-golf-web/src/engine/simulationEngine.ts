@@ -1,5 +1,5 @@
 import { BUILDING_INFO, CLUBS, GOLFER_ROSTER, PROP_INFO, TERRAIN_INFO } from '../data/catalog';
-import type { ClubDef, GameState, GolfBall, Golfer, Hole, ShotShape, TerrainType } from '../types';
+import type { ClubDef, GameState, GolfBall, Golfer, Hole, ShotShape, TerrainType, Tile } from '../types';
 import { audioEngine } from './audioEngine';
 import { gridToScreen, syncIsoView } from './isoMath';
 import { addNews, getDailyUpkeepBreakdown, getMaxGolferCapacity, getTile } from './mapEngine';
@@ -112,16 +112,17 @@ export function computeShotCurvePhysics(opts: {
   // Authentic Sid Meier's SimGolf shot shaping traits:
   // Draw (fade_r): Starts Right, curves Left, lower flight, +5% carry, extra forward roll.
   // Fade (fade_l): Starts Left, curves Right, higher flight, -4% carry, soft checking landing.
-  const distMult =
-    shape === 'fade_r'
-      ? 1.05
-      : shape === 'fade_l'
-      ? 0.96
-      : shape === 'loft'
-      ? 0.88
-      : shape === 'punch'
-      ? 0.94
-      : 1.0;
+  const distMult = isPutt
+    ? 1.0
+    : shape === 'fade_r'
+    ? 1.05
+    : shape === 'fade_l'
+    ? 0.96
+    : shape === 'loft'
+    ? 0.88
+    : shape === 'punch'
+    ? 0.94
+    : 1.0;
   const loftMult =
     shape === 'fade_r'
       ? 0.86
@@ -395,7 +396,10 @@ function stepBalls(state: GameState, dt: number): void {
       const curTile = getTile(state, b.x, b.y);
       if (curTile && Math.hypot(b.x - b.startX, b.y - b.startY) > 1.1) {
         const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        if (curTile.buildingId && b.z < 2.4) {
+        if (curTile.buildingId && b.z < 2.4 && nowMs - (b.lastWallHitAt ?? -1e9) > 120) {
+          b.lastWallHitAt = nowMs;
+          b.x -= b.vx * dt;
+          b.y -= b.vy * dt;
           b.vx *= -0.35;
           b.vy *= -0.35;
           b.vz = Math.min(b.vz, 0.4);
@@ -403,9 +407,12 @@ function stepBalls(state: GameState, dt: number): void {
             b.lastCollisionSfxAt = nowMs;
             audioEngine.playSfx('ball_building', state.settings);
           }
-        } else if (curTile.prop !== 'none') {
+        } else if (curTile.prop !== 'none' && nowMs - (b.lastWallHitAt ?? -1e9) > 120) {
           const obsH = PROP_INFO[curTile.prop].obstacleHeight;
           if (obsH > 0 && b.z < obsH * 0.85) {
+            b.lastWallHitAt = nowMs;
+            b.x -= b.vx * dt;
+            b.y -= b.vy * dt;
             b.vx *= -0.22;
             b.vy *= -0.22;
             b.vz = Math.min(b.vz, 0.5);
@@ -425,7 +432,7 @@ function stepBalls(state: GameState, dt: number): void {
 
       if (b.z <= 0) {
         b.z = 0;
-        const landTile = getTile(state, b.x, b.y);
+        let landTile = getTile(state, b.x, b.y);
         if (!landTile) {
           b.oob = true;
           if (b.isPlayerBall) audioEngine.playSfx('penalty_oob', state.settings);
@@ -442,6 +449,12 @@ function stepBalls(state: GameState, dt: number): void {
           }
           b.phase = 'stopped';
           continue;
+        }
+        if (landTile.buildingId) {
+          const safe = findNearestDryTile(state, b.x, b.y);
+          b.x = safe.x;
+          b.y = safe.y;
+          landTile = getTile(state, b.x, b.y) ?? landTile;
         }
         if (landTile.terrain === 'water' && !landTile.prop.startsWith('bridge')) {
           b.phase = 'water';
@@ -491,19 +504,22 @@ function stepBalls(state: GameState, dt: number): void {
           0.14,
           Math.min(1.08, tinfo.rollFriction * Math.max(0.25, 1 - (b.backspin || 0) * 0.55) * 0.96 * shapeRollMult)
         );
+        const landElevOrSelf = (nb: Tile | null) => (nb && nb.terrain !== 'water' ? nb.elevation : landTile.elevation);
         const lE = getTile(state, landTile.x + 1, landTile.y);
         const lW = getTile(state, landTile.x - 1, landTile.y);
         const lS = getTile(state, landTile.x, landTile.y + 1);
         const lN = getTile(state, landTile.x, landTile.y - 1);
-        const landSlopeX = (lW?.elevation ?? landTile.elevation) - (lE?.elevation ?? landTile.elevation);
-        const landSlopeY = (lN?.elevation ?? landTile.elevation) - (lS?.elevation ?? landTile.elevation);
+        const landSlopeX = landElevOrSelf(lW) - landElevOrSelf(lE);
+        const landSlopeY = landElevOrSelf(lN) - landElevOrSelf(lS);
         const kick = landTile.terrain === 'sand' ? 0.12 : 0.42;
         b.vx = b.vx * damp + landSlopeX * kick;
         b.vy = b.vy * damp + landSlopeY * kick;
         b.vz = 0;
+        b.rollTime = 0;
         b.phase = 'rolling';
       }
     } else if (b.phase === 'rolling') {
+      b.rollTime = (b.rollTime || 0) + dt;
       const tile = getTile(state, b.x, b.y);
       if (!tile) {
         b.oob = true;
@@ -522,6 +538,15 @@ function stepBalls(state: GameState, dt: number): void {
         b.phase = 'stopped';
         continue;
       }
+      if (tile.buildingId) {
+        const safe = findNearestDryTile(state, b.x, b.y);
+        b.x = safe.x;
+        b.y = safe.y;
+        b.vx = 0;
+        b.vy = 0;
+        b.phase = 'stopped';
+        continue;
+      }
       if (tile.terrain === 'water' && !tile.prop.startsWith('bridge')) {
         b.phase = 'water';
         vfxEngine.spawnWaterSplash(b.x, b.y);
@@ -529,6 +554,7 @@ function stepBalls(state: GameState, dt: number): void {
         continue;
       }
 
+      const rollElevOrSelf = (nb: Tile | null) => (nb && nb.terrain !== 'water' ? nb.elevation : tile.elevation);
       const tE = getTile(state, tile.x + 1, tile.y);
       const tW = getTile(state, tile.x - 1, tile.y);
       const tS = getTile(state, tile.x, tile.y + 1);
@@ -541,8 +567,8 @@ function stepBalls(state: GameState, dt: number): void {
           : tile.terrain === 'sand'
           ? 0.22
           : 0.45;
-      const slopeX = ((tW?.elevation ?? tile.elevation) - (tE?.elevation ?? tile.elevation)) * slopeStrength;
-      const slopeY = ((tN?.elevation ?? tile.elevation) - (tS?.elevation ?? tile.elevation)) * slopeStrength;
+      const slopeX = (rollElevOrSelf(tW) - rollElevOrSelf(tE)) * slopeStrength;
+      const slopeY = (rollElevOrSelf(tN) - rollElevOrSelf(tS)) * slopeStrength;
       b.vx += slopeX * dt;
       b.vy += slopeY * dt;
 
@@ -588,11 +614,17 @@ function stepBalls(state: GameState, dt: number): void {
 
       const slopeMag = Math.hypot(slopeX, slopeY);
       const restSlopeCap = tile.terrain === 'green' ? 0.65 : 1.15;
-      if (Math.hypot(b.vx, b.vy) < 0.14 && (slopeMag < restSlopeCap || b.trail.length > 26)) {
+      const curSpd = Math.hypot(b.vx, b.vy);
+      if ((curSpd < 0.14 && (slopeMag < restSlopeCap || b.trail.length > 26 || (b.rollTime || 0) > 4.5)) || (b.rollTime || 0) > 6.5) {
         b.vx = 0;
         b.vy = 0;
         b.phase = 'stopped';
-        if (tile.prop === 'ob_stake') {
+        const stopTile = getTile(state, b.x, b.y);
+        if (stopTile?.buildingId) {
+          const safe = findNearestDryTile(state, b.x, b.y);
+          b.x = safe.x;
+          b.y = safe.y;
+        } else if (stopTile && stopTile.prop === 'ob_stake') {
           b.oob = true;
           vfxEngine.spawnFloatingText(b.x, b.y, 'OB Stake!', '#ff7675');
           if (b.isPlayerBall) audioEngine.playSfx('penalty_oob', state.settings);
@@ -872,7 +904,7 @@ function findWalkablePath(
   }
 
   if (!found) {
-    return [{ x: goalX, y: goalY }];
+    return [];
   }
 
   const path: Array<{ x: number; y: number }> = [];
@@ -1005,7 +1037,14 @@ function chooseIntelligentGolfShot(state: GameState, g: Golfer, hole: Hole): Tac
   const inSand = startTile?.terrain === 'sand';
   const rawLie = startTile ? TERRAIN_INFO[startTile.terrain].liePenalty || 0.75 : 1.0;
 
-  if (onGreen || distPin < 1.35) {
+  if (
+    onGreen ||
+    (distPin < 1.35 &&
+      !inSand &&
+      startTile?.terrain !== 'marsh' &&
+      startTile?.terrain !== 'deep_rough' &&
+      !segmentCrossesWater(state, startX, startY, pinX, pinY))
+  ) {
     const putter = CLUBS[CLUBS.length - 1];
     const midX = (startX + pinX) * 0.5;
     const midY = (startY + pinY) * 0.5;
@@ -1131,15 +1170,22 @@ function chooseIntelligentGolfShot(state: GameState, g: Golfer, hole: Hole): Tac
       nextShotClear = appObs.penalty === 0 ? 18 : -appObs.penalty * 0.25;
     }
 
+    const normalObs = evaluateFlightObstaclePenalty(state, startX, startY, c.x, c.y, club, 'normal');
+
     for (const shape of shapesToTry) {
       const shapePref = shape === 'normal' ? 8 : shape === 'loft' || shape === 'punch' ? 0 : -12 + g.skill * 4;
-      const obs = evaluateFlightObstaclePenalty(state, startX, startY, c.x, c.y, club, shape);
+      const obs =
+        shape === 'normal'
+          ? normalObs
+          : evaluateFlightObstaclePenalty(state, startX, startY, c.x, c.y, club, shape);
 
       let tacticalBonus = shapePref;
       if (shape === 'loft' && dToPin < 1.5 && dFromBall < 6.5) tacticalBonus += 12;
       if (shape === 'punch' && state.windSpeed >= 10 && dFromBall > 4) tacticalBonus += 11;
-      if ((shape === 'fade_l' || shape === 'fade_r') && obs.penalty > 0) tacticalBonus += 14;
-      if ((shape === 'fade_l' || shape === 'fade_r') && obs.penalty === 0) tacticalBonus -= 8;
+      if (shape === 'fade_l' || shape === 'fade_r') {
+        if (normalObs.penalty > 0 && obs.penalty < normalObs.penalty) tacticalBonus += 14;
+        else if (normalObs.penalty === 0) tacticalBonus -= 8;
+      }
 
       const total = quickScore + nextShotClear + tacticalBonus - obs.penalty * (1.25 - aggression * 0.3);
       if (total > bestTotal) {
@@ -1249,6 +1295,7 @@ function finishHoleForGolfer(state: GameState, g: Golfer, hole: Hole): void {
 
 function stepStaff(state: GameState, dt: number): void {
   for (const s of state.staff) {
+    s.serviceCooldown = Math.max(0, (s.serviceCooldown || 0) - dt);
     const curT = getTile(state, Math.floor(s.x), Math.floor(s.y));
     if (curT && curT.terrain === 'water' && !curT.prop.startsWith('bridge')) {
       const dry = findNearestDryTile(state, s.x, s.y);
@@ -1257,26 +1304,52 @@ function stepStaff(state: GameState, dt: number): void {
       s.waypoints = undefined;
     }
 
-    if (Math.hypot(s.targetX - s.x, s.targetY - s.y) < 0.4) {
-      s.waypoints = undefined;
-      s.animPhase += dt * 0.6;
-      const lv = s.level || 1;
-      const hasZone = typeof s.patrolX === 'number' && typeof s.patrolY === 'number';
-      const zX = s.patrolX ?? s.x;
-      const zY = s.patrolY ?? s.y;
-      const zR = s.patrolRadius ?? 7;
-      const inZone = (x: number, y: number) => !hasZone || Math.hypot(x - zX, y - zY) <= zR;
+    const lv = s.level || 1;
+    const hasZone = typeof s.patrolX === 'number' && typeof s.patrolY === 'number';
+    const zX = s.patrolX ?? s.x;
+    const zY = s.patrolY ?? s.y;
+    const zR = s.patrolRadius ?? 7;
+    const inZone = (x: number, y: number) => !hasZone || Math.hypot(x - zX, y - zY) <= zR;
 
-      const pickZoneWalkable = () => {
-        const pool = state.tiles.filter(
+    const pickZoneWalkable = (avoidNearSelf = false) => {
+      const pool = state.tiles.filter(
+        (t) =>
+          t.owned &&
+          (t.terrain !== 'water' || t.prop.startsWith('bridge')) &&
+          !t.buildingId &&
+          inZone(t.x + 0.5, t.y + 0.5) &&
+          (!avoidNearSelf || Math.hypot(t.x + 0.5 - s.x, t.y + 0.5 - s.y) > 1.2)
+      );
+      if (pool.length > 0) return pool[Math.floor(Math.random() * pool.length)];
+      if (avoidNearSelf) {
+        const fallbackPool = state.tiles.filter(
           (t) =>
             t.owned &&
             (t.terrain !== 'water' || t.prop.startsWith('bridge')) &&
             !t.buildingId &&
             inZone(t.x + 0.5, t.y + 0.5)
         );
-        return pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : null;
-      };
+        if (fallbackPool.length > 0) return fallbackPool[Math.floor(Math.random() * fallbackPool.length)];
+      }
+      return null;
+    };
+
+    const pickFallbackTarget = () => {
+      const zt = pickZoneWalkable(true);
+      if (zt) {
+        s.targetX = zt.x + 0.5;
+        s.targetY = zt.y + 0.5;
+      } else {
+        const dry = findNearestDryTile(state, s.x + (Math.random() - 0.5) * 6, s.y + (Math.random() - 0.5) * 6);
+        s.targetX = dry.x;
+        s.targetY = dry.y;
+      }
+      s.waypoints = undefined;
+    };
+
+    if (Math.hypot(s.targetX - s.x, s.targetY - s.y) < 0.4) {
+      s.waypoints = undefined;
+      s.animPhase += dt * 0.6;
 
       if (s.role === 'groundskeeper') {
         for (let oy = -2; oy <= 2; oy++) {
@@ -1286,96 +1359,126 @@ function stepStaff(state: GameState, dt: number): void {
           }
         }
         let target = state.tiles.find(
-          (t) => t.owned && t.terrain !== 'water' && t.wear > 0.2 && inZone(t.x + 0.5, t.y + 0.5)
+          (t) =>
+            t.owned &&
+            t.terrain !== 'water' &&
+            !t.buildingId &&
+            t.wear > 0.2 &&
+            inZone(t.x + 0.5, t.y + 0.5) &&
+            Math.hypot(t.x + 0.5 - s.x, t.y + 0.5 - s.y) > 0.6
         );
         if (!target) {
           const fw = state.tiles.filter(
-            (t) => t.owned && (t.terrain === 'fairway' || t.terrain === 'green') && inZone(t.x + 0.5, t.y + 0.5)
+            (t) =>
+              t.owned &&
+              (t.terrain === 'fairway' || t.terrain === 'green') &&
+              !t.buildingId &&
+              inZone(t.x + 0.5, t.y + 0.5)
           );
-          target = fw.length > 0 ? fw[Math.floor(Math.random() * fw.length)] : pickZoneWalkable() || undefined;
+          target = fw.length > 0 ? fw[Math.floor(Math.random() * fw.length)] : pickZoneWalkable(true) || undefined;
         }
         if (target) {
           s.targetX = target.x + 0.5;
           s.targetY = target.y + 0.5;
         }
       } else if (s.role === 'drinkcart') {
-        const needy = state.golfers.find((g) => (g.hunger > 35 || g.energy < 70) && Math.hypot(g.x - s.x, g.y - s.y) < 2.2);
-        if (needy) {
-          const rev = Math.round(14 * (1 + (lv - 1) * 0.25));
-          needy.hunger = Math.max(0, needy.hunger - 55);
-          needy.energy = Math.min(100, needy.energy + 35);
-          needy.mood = Math.min(100, needy.mood + 10);
-          needy.bubble = { icon: 'happy', text: `Refreshing! +$${rev}`, ttl: 2.5 };
-          state.economy.cash += rev;
-          state.economy.todayAmenityIncome += rev;
+        let serviced = false;
+        if ((s.serviceCooldown || 0) <= 0) {
+          const needy = state.golfers.find(
+            (g) => (g.hunger > 35 || g.energy < 70) && Math.hypot(g.x - s.x, g.y - s.y) < 2.2
+          );
+          if (needy) {
+            const rev = Math.round(14 * (1 + (lv - 1) * 0.25));
+            needy.hunger = Math.max(0, needy.hunger - 55);
+            needy.energy = Math.min(100, needy.energy + 35);
+            needy.mood = Math.min(100, needy.mood + 10);
+            needy.bubble = { icon: 'happy', text: `Refreshing! +$${rev}`, ttl: 2.5 };
+            state.economy.cash += rev;
+            state.economy.todayAmenityIncome += rev;
+            s.serviceCooldown = 5.0;
+            serviced = true;
+          }
         }
         const zoneNeedy = state.golfers
-          .filter((g) => (g.hunger > 35 || g.energy < 70) && inZone(g.x, g.y))
+          .filter(
+            (g) =>
+              (g.hunger > 35 || g.energy < 70) &&
+              inZone(g.x, g.y) &&
+              (!serviced || Math.hypot(g.x - s.x, g.y - s.y) > 2.2)
+          )
           .sort((a, b) => Math.hypot(a.x - s.x, a.y - s.y) - Math.hypot(b.x - s.x, b.y - s.y));
-        const zoneAny = state.golfers.filter((g) => inZone(g.x, g.y));
+        const zoneAny = state.golfers.filter(
+          (g) => inZone(g.x, g.y) && (!serviced || Math.hypot(g.x - s.x, g.y - s.y) > 2.2)
+        );
         const nextG = zoneNeedy[0] || (zoneAny.length > 0 ? zoneAny[Math.floor(Math.random() * zoneAny.length)] : null);
         if (nextG) {
           s.targetX = nextG.x;
           s.targetY = nextG.y;
-        } else if (hasZone) {
-          const zt = pickZoneWalkable();
-          if (zt) {
-            s.targetX = zt.x + 0.5;
-            s.targetY = zt.y + 0.5;
-          }
+        } else {
+          pickFallbackTarget();
         }
       } else if (s.role === 'marshal') {
-        for (const g of state.golfers) {
-          if (Math.hypot(g.x - s.x, g.y - s.y) < 4 + (lv - 1) * 0.8) {
-            g.mood = Math.min(100, g.mood + 4 * (1 + (lv - 1) * 0.3));
+        if ((s.serviceCooldown || 0) <= 0) {
+          let cheeredAny = false;
+          for (const g of state.golfers) {
+            if (Math.hypot(g.x - s.x, g.y - s.y) < 4 + (lv - 1) * 0.8) {
+              g.mood = Math.min(100, g.mood + 4 * (1 + (lv - 1) * 0.3));
+              cheeredAny = true;
+            }
           }
+          if (cheeredAny) s.serviceCooldown = 4.0;
         }
-        const zoneHoles = state.holes.filter((h) => inZone(h.teeX + 0.5, h.teeY + 0.5) || inZone(h.greenX + 0.5, h.greenY + 0.5));
+        const zoneHoles = state.holes.filter(
+          (h) =>
+            (inZone(h.teeX + 0.5, h.teeY + 0.5) || inZone(h.greenX + 0.5, h.greenY + 0.5)) &&
+            Math.hypot(h.teeX + 0.5 - s.x, h.teeY + 0.5 - s.y) > 1.2
+        );
         const h = zoneHoles.length > 0 ? zoneHoles[Math.floor(Math.random() * zoneHoles.length)] : null;
         if (h) {
           s.targetX = h.teeX + 0.5;
           s.targetY = h.teeY + 0.5;
-        } else if (hasZone) {
-          const zt = pickZoneWalkable();
-          if (zt) {
-            s.targetX = zt.x + 0.5;
-            s.targetY = zt.y + 0.5;
-          }
+        } else {
+          pickFallbackTarget();
         }
       } else if (s.role === 'caddy') {
-        const assisted = state.golfers.find(
-          (g) => Math.hypot(g.x - s.x, g.y - s.y) < 3.5 + (lv - 1) * 0.6 && g.mood < 96
-        );
-        if (assisted) {
-          const tip = Math.round(18 * (1 + (lv - 1) * 0.25));
-          assisted.skill = Math.min(0.98, assisted.skill + 0.008);
-          assisted.mood = Math.min(100, assisted.mood + 8);
-          assisted.bubble = { icon: 'happy', text: `Great read! +$${tip}`, ttl: 2.2 };
-          state.economy.cash += tip;
-          state.economy.todayAmenityIncome += tip;
+        let assistedAny = false;
+        if ((s.serviceCooldown || 0) <= 0) {
+          const assisted = state.golfers.find(
+            (g) => Math.hypot(g.x - s.x, g.y - s.y) < 3.5 + (lv - 1) * 0.6 && g.mood < 96
+          );
+          if (assisted) {
+            const tip = Math.round(18 * (1 + (lv - 1) * 0.25));
+            assisted.skill = Math.min(0.98, assisted.skill + 0.008);
+            assisted.mood = Math.min(100, assisted.mood + 8);
+            assisted.bubble = { icon: 'happy', text: `Great read! +$${tip}`, ttl: 2.2 };
+            state.economy.cash += tip;
+            state.economy.todayAmenityIncome += tip;
+            s.serviceCooldown = 5.0;
+            assistedAny = true;
+          }
         }
-        const zoneGolfers = state.golfers.filter((g) => inZone(g.x, g.y));
+        const zoneGolfers = state.golfers.filter(
+          (g) => inZone(g.x, g.y) && (!assistedAny || Math.hypot(g.x - s.x, g.y - s.y) > 2.2)
+        );
         const nextG = zoneGolfers.length > 0 ? zoneGolfers[Math.floor(Math.random() * zoneGolfers.length)] : null;
         if (nextG) {
           s.targetX = nextG.x;
           s.targetY = nextG.y;
-        } else if (hasZone) {
-          const zt = pickZoneWalkable();
-          if (zt) {
-            s.targetX = zt.x + 0.5;
-            s.targetY = zt.y + 0.5;
-          }
+        } else {
+          pickFallbackTarget();
         }
       }
     } else {
+      if (!isTileWalkable(state, Math.floor(s.targetX), Math.floor(s.targetY))) {
+        pickFallbackTarget();
+        continue;
+      }
       if ((!s.waypoints || s.waypoints.length === 0) && segmentCrossesWater(state, s.x, s.y, s.targetX, s.targetY)) {
         const p = findWalkablePath(state, s.x, s.y, s.targetX, s.targetY);
         if (p && p.length > 0) {
           s.waypoints = p;
         } else {
-          const dry = findNearestDryTile(state, s.x + (Math.random() - 0.5) * 6, s.y + (Math.random() - 0.5) * 6);
-          s.targetX = dry.x;
-          s.targetY = dry.y;
+          pickFallbackTarget();
           continue;
         }
       }
@@ -1383,8 +1486,10 @@ function stepStaff(state: GameState, dt: number): void {
       const dx = nextPt.x - s.x;
       const dy = nextPt.y - s.y;
       const d = Math.hypot(dx, dy);
-      const spd = (s.role === 'drinkcart' ? 2.6 : 1.55) * (1 + ((s.level || 1) - 1) * 0.08);
-      s.animPhase += dt * (spd * 1.15);
+      const spd = (s.role === 'drinkcart' ? 2.6 : 1.55) * (1 + (lv - 1) * 0.08);
+      const stepPhase = dt * (spd * 1.15);
+      s.animPhase += stepPhase;
+      s.wheelPhase = (s.wheelPhase || 0) + stepPhase;
       if (d < 0.25 && s.waypoints && s.waypoints.length > 0) {
         s.waypoints.shift();
       } else if (d > 0.001) {
@@ -1395,7 +1500,7 @@ function stepStaff(state: GameState, dt: number): void {
           s.x = nx;
           s.y = ny;
         } else {
-          s.waypoints = undefined;
+          pickFallbackTarget();
         }
       }
     }
@@ -1481,6 +1586,10 @@ function stepGolfers(state: GameState, dt: number): void {
         }
       }
 
+      if (!g.waypoints || g.waypoints.length === 0) {
+        return false;
+      }
+
       const target = g.waypoints[0];
       const dx = target.x - g.x;
       const dy = target.y - g.y;
@@ -1490,8 +1599,10 @@ function stepGolfers(state: GameState, dt: number): void {
         g.y = target.y;
         g.waypoints.shift();
         if (g.waypoints.length === 0) {
-          g.x = tx;
-          g.y = ty;
+          if (isTileWalkable(state, Math.floor(tx), Math.floor(ty))) {
+            g.x = tx;
+            g.y = ty;
+          }
           return true;
         }
         return false;
@@ -1503,9 +1614,15 @@ function stepGolfers(state: GameState, dt: number): void {
       const step = Math.min(dist, baseSpeed * tMult * dt);
       const vx = (dx / dist) * step;
       const vy = (dy / dist) * step;
+      const nx = g.x + vx;
+      const ny = g.y + vy;
+      if (!isTileWalkable(state, Math.floor(nx), Math.floor(ny))) {
+        g.waypoints = undefined;
+        return false;
+      }
       g.facing = Math.atan2(vy, vx);
-      g.x += vx;
-      g.y += vy;
+      g.x = nx;
+      g.y = ny;
       return false;
     };
 
@@ -1534,6 +1651,10 @@ function stepGolfers(state: GameState, dt: number): void {
       }
 
       if (!teeOccupied && aheadInQueue === 0) {
+        if (g.queuedAtTee) {
+          g.queuedAtTee = false;
+          g.stateTimer = 0;
+        }
         if (!g.hasCart && g.energy < 68 && Math.random() < dt * 0.55 && tryStartRestStop(g.mood < 75)) {
           continue;
         }
@@ -1541,6 +1662,7 @@ function stepGolfers(state: GameState, dt: number): void {
           g.ballX = teeX;
           g.ballY = teeY;
           g.strokesOnHole = 0;
+          g.queuedAtTee = false;
           g.facing = Math.atan2(hole.flagY - g.ballY, hole.flagX - g.ballX);
           g.state = 'preparing_shot';
           g.stateTimer = 0.85;
@@ -1592,10 +1714,11 @@ function stepGolfers(state: GameState, dt: number): void {
           wy = dry.y;
         }
         if (walkToward(wx, wy)) {
+          g.queuedAtTee = true;
           g.facing = Math.atan2(teeY - g.y, teeX - g.x);
           g.stateTimer += dt;
           if (g.stateTimer > 9.5) {
-            g.stateTimer = 0;
+            g.stateTimer -= 9.5;
             const marshalNear = state.staff.some((s) => s.role === 'marshal' && Math.hypot(s.x - g.x, s.y - g.y) < 7);
             if (!marshalNear) {
               g.mood = Math.max(20, g.mood - 2.5);
@@ -1604,6 +1727,8 @@ function stepGolfers(state: GameState, dt: number): void {
               }
             }
           }
+        } else {
+          g.queuedAtTee = false;
         }
       }
     } else if (g.state === 'preparing_shot' && hole) {
@@ -1638,25 +1763,30 @@ function stepGolfers(state: GameState, dt: number): void {
         g.strokesOnHole++;
         g.totalStrokes++;
         g.state = 'watching_ball';
-        g.stateTimer = 3.2;
+        g.stateTimer = 7.5;
       }
     } else if (g.state === 'watching_ball' && hole) {
       g.stateTimer -= dt;
       const myBall = state.balls.find((b) => b.ownerId === g.id);
       if (!myBall || myBall.phase === 'stopped' || myBall.phase === 'water' || myBall.phase === 'holed' || g.stateTimer <= 0) {
         if (myBall) {
+          const endTile = getTile(state, myBall.x, myBall.y);
+          const timedOutInWater =
+            myBall.phase === 'water' ||
+            (g.stateTimer <= 0 && endTile && endTile.terrain === 'water' && !endTile.prop.startsWith('bridge'));
           if (myBall.phase === 'holed' || Math.hypot(myBall.x - hole.flagX, myBall.y - hole.flagY) < 0.45) {
             finishHoleForGolfer(state, g, hole);
             (myBall as { phase: string }).phase = 'done';
             continue;
-          } else if (myBall.phase === 'water') {
+          } else if (timedOutInWater) {
             g.strokesOnHole++;
             g.totalStrokes++;
             g.mood = Math.max(10, g.mood - 12);
             g.bubble = { icon: 'sad', text: 'Splash! +1', ttl: 2.8 };
             const dropX = (g.ballX + myBall.x) * 0.5;
             const dropY = (g.ballY + myBall.y) * 0.5;
-            if (isTileWalkable(state, Math.floor(dropX), Math.floor(dropY))) {
+            const dropTile = getTile(state, Math.floor(dropX), Math.floor(dropY));
+            if (isTileWalkable(state, Math.floor(dropX), Math.floor(dropY)) && !dropTile?.buildingId) {
               g.ballX = dropX;
               g.ballY = dropY;
             } else {
@@ -1664,6 +1794,10 @@ function stepGolfers(state: GameState, dt: number): void {
               g.ballX = safeDrop.x;
               g.ballY = safeDrop.y;
             }
+          } else if (!endTile || !isTileWalkable(state, endTile.x, endTile.y) || endTile.buildingId) {
+            const safeDrop = findNearestDryTile(state, myBall.x, myBall.y);
+            g.ballX = safeDrop.x;
+            g.ballY = safeDrop.y;
           } else {
             g.ballX = myBall.x;
             g.ballY = myBall.y;
@@ -1735,9 +1869,20 @@ function stepGolfers(state: GameState, dt: number): void {
         }
       }
     } else if (g.state === 'resting') {
+      const rx = g.restTargetX ?? g.x;
+      const ry = g.restTargetY ?? g.y;
+      const rt = getTile(state, Math.floor(rx), Math.floor(ry));
+      if (!rt || !isTileWalkable(state, rt.x, rt.y) || (g.restProp && rt.prop !== g.restProp)) {
+        g.restCooldown = 10;
+        g.restTargetX = undefined;
+        g.restTargetY = undefined;
+        g.restProp = undefined;
+        g.waypoints = undefined;
+        g.stateTimer = 0;
+        g.state = g.currentHoleIndex < state.holes.length ? 'walking_to_tee' : 'leaving';
+        continue;
+      }
       if (g.stateTimer <= 0) {
-        const rx = g.restTargetX ?? g.x;
-        const ry = g.restTargetY ?? g.y;
         if (walkToward(rx, ry)) {
           g.stateTimer = 3.5;
           const p = g.restProp;
@@ -1771,7 +1916,10 @@ function stepGolfers(state: GameState, dt: number): void {
         g.state = g.currentHoleIndex < state.holes.length ? 'walking_to_tee' : 'leaving';
         continue;
       }
-      if (walkToward(b.x + b.size * 0.5, b.y + b.size * 0.5)) {
+      const cx = b.x + b.size * 0.5;
+      const cy = b.y + b.size * 0.5;
+      const visitTarget = findNearestDryTile(state, cx, cy);
+      if (walkToward(visitTarget.x, visitTarget.y) || Math.hypot(cx - g.x, cy - g.y) <= b.size * 0.5 + 0.9) {
         const info = BUILDING_INFO[b.type];
         const sameTypeCount = state.buildings.filter((x) => x.type === b.type).length;
         const synergyMult = 1 + Math.min(0.4, (sameTypeCount - 1) * 0.08);

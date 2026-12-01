@@ -248,6 +248,8 @@ export interface StaffMember {
   targetY: number;
   wage: number;
   animPhase: number;
+  wheelPhase?: number;
+  serviceCooldown?: number;
   waypoints?: Array<{ x: number; y: number }>;
   patrolX?: number;
   patrolY?: number;
@@ -314,6 +316,7 @@ export interface Golfer {
   restProp?: PropType;
   restCooldown?: number;
   waypoints?: Array<{ x: number; y: number }>;
+  queuedAtTee?: boolean;
   isPlayer?: boolean;
 }
 
@@ -334,7 +337,9 @@ export interface GolfBall {
   curveAy?: number; // world Y lateral spin acceleration
   shotShape?: ShotShape;
   backspin: number;
+  rollTime?: number;
   lastCollisionSfxAt?: number;
+  lastWallHitAt?: number;
   oob?: boolean;
   phase: 'flight' | 'rolling' | 'stopped' | 'water' | 'holed';
   trail: Array<{ x: number; y: number; z: number }>;

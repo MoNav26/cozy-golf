@@ -103,6 +103,12 @@ let panCamStartY = 0;
 let lastPaintedKey = '';
 let lastHudTick = 0;
 let lastWindDialKey = '';
+let lastNewsKey = '';
+let lastScKey = '';
+let lastLbKey = '';
+let swingNeedleEl: HTMLElement | null = null;
+let dragModified = false;
+let lastSwingPointerMs = 0;
 let toastTimer: number | null = null;
 let lastRenderedModal: ModalId = 'none';
 type HoleSortMode = 'order' | 'rating' | 'par' | 'yards' | 'name';
@@ -197,9 +203,17 @@ let touchPaintTimer: number | null = null;
 
 const cam: CameraState = { x: 0, y: 360, zoom: 0.92 };
 
+function getMinZoom(): number {
+  return window.innerWidth < 640 ? 0.32 : 0.42;
+}
+
+function isCoarseDevice(): boolean {
+  return Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+}
+
 const appEl = document.getElementById('app')!;
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
-const ctx = canvas.getContext('2d')!;
+const ctx = canvas.getContext('2d', { alpha: false })!;
 const hudRoot = document.getElementById('hud-root')!;
 const modalRoot = document.getElementById('modal-root')!;
 const toastRoot = document.getElementById('toast-root')!;
@@ -207,13 +221,15 @@ const toastRoot = document.getElementById('toast-root')!;
 originalAssets.loadAll();
 
 function resizeCanvas(): void {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, isCoarseDevice() ? 1.5 : 2);
   canvas.width = Math.floor(window.innerWidth * dpr);
   canvas.height = Math.floor(window.innerHeight * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   needsModalBgRender = true;
 }
 window.addEventListener('resize', resizeCanvas);
+window.addEventListener('orientationchange', resizeCanvas);
+window.visualViewport?.addEventListener('resize', resizeCanvas);
 resizeCanvas();
 
 function centerCameraOnGrid(gx: number, gy: number): void {
@@ -408,10 +424,54 @@ function handleRedoAction(): void {
   showToast('Redo.');
 }
 
+function resetUiPanelStates(): void {
+  hoverToolId = null;
+  mobileDrawerOpen = false;
+  lastHoleListKey = '';
+  lastNewsKey = '';
+  lastScKey = '';
+  lastLbKey = '';
+  renamingHoleId = null;
+  expandedHoleIds.clear();
+  expandedStaffIds.clear();
+  expandedBuildingIds.clear();
+  collapsedResortGroups.clear();
+}
+
+function cancelPlacementModes(clearSelection = false): void {
+  state.pendingTee = null;
+  state.movingBuildingId = null;
+  state.assigningStaffZoneId = null;
+  clearTouchPaintTimer();
+  isPainting = false;
+  dragModified = false;
+  if (clearSelection) {
+    state.selectedEntityId = null;
+    state.selectedStaffId = null;
+  }
+}
+
+function handleSwingWithAutoCenter(): void {
+  const prevPhase = state.playMode.phase;
+  const prevIdx = state.playMode.currentIdx;
+  triggerSwingStep(state);
+  if (prevPhase === 'hole_complete' && state.playMode.active && state.playMode.currentIdx !== prevIdx) {
+    const nextHole = state.holes[state.playMode.holeIndices[state.playMode.currentIdx]];
+    if (nextHole) centerCameraOnGrid(nextHole.teeX, nextHole.teeY);
+  }
+}
+
 const keysHeld = new Set<string>();
 window.addEventListener('keydown', (e) => {
   const tgt = e.target as HTMLElement | null;
-  if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.isContentEditable)) return;
+  if (
+    tgt &&
+    ((tgt.tagName === 'INPUT' && (tgt as HTMLInputElement).type !== 'range') ||
+      tgt.tagName === 'TEXTAREA' ||
+      tgt.isContentEditable)
+  ) {
+    return;
+  }
 
   audioEngine.unlock();
 
@@ -421,15 +481,10 @@ window.addEventListener('keydown', (e) => {
       audioEngine.playSfx('ui_modal_close', state.settings);
       syncAudioMood();
       renderModal();
-    } else if (state.assigningStaffZoneId) {
-      state.assigningStaffZoneId = null;
+    } else if (state.assigningStaffZoneId || state.movingBuildingId || state.pendingTee) {
+      cancelPlacementModes();
       audioEngine.playSfx('ui_cancel', state.settings);
-      showToast('Patrol area assignment cancelled.');
-      renderHud();
-    } else if (state.movingBuildingId) {
-      state.movingBuildingId = null;
-      audioEngine.playSfx('ui_cancel', state.settings);
-      showToast('Move cancelled.');
+      showToast('Placement cancelled.');
       renderHud();
     } else if (state.selectedEntityId || state.selectedStaffId) {
       state.selectedEntityId = null;
@@ -440,10 +495,10 @@ window.addEventListener('keydown', (e) => {
       state.uiFanOpen = false;
       audioEngine.playSfx('ui_toggle_off', state.settings);
       renderHud();
-    } else if (state.pendingTee) {
-      state.pendingTee = null;
-      audioEngine.playSfx('ui_cancel', state.settings);
-      showToast('Cancelled hole placement.');
+    } else if (mobileDrawerOpen) {
+      mobileDrawerOpen = false;
+      audioEngine.playSfx('ui_toggle_off', state.settings);
+      renderHud();
     } else {
       state.selectedTool = 'select';
       audioEngine.playSfx('ui_click', state.settings);
@@ -457,7 +512,12 @@ window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();
       if (k === 's') {
         e.preventDefault();
-        state.pendingTee = null;
+        if (state.playMode.active) {
+          showToast('Exit Play Mode before opening Save Slots.');
+          return;
+        }
+        cancelPlacementModes();
+        mobileDrawerOpen = false;
         modal = 'save';
         audioEngine.playSfx('ui_modal_open', state.settings);
         renderModal();
@@ -466,11 +526,13 @@ window.addEventListener('keydown', (e) => {
       if (!state.playMode.active) {
         if (k === 'z' && !e.shiftKey) {
           e.preventDefault();
+          cancelPlacementModes(true);
           handleUndoAction();
           return;
         }
         if (k === 'y' || (k === 'z' && e.shiftKey)) {
           e.preventDefault();
+          cancelPlacementModes(true);
           handleRedoAction();
           return;
         }
@@ -484,7 +546,7 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Space') {
       if (state.playMode.active) {
         e.preventDefault();
-        triggerSwingStep(state);
+        handleSwingWithAutoCenter();
         renderHud();
       } else {
         e.preventDefault();
@@ -506,7 +568,7 @@ window.addEventListener('keydown', (e) => {
       cam.zoom = Math.min(1.85, cam.zoom * 1.16);
       return;
     } else if (e.key === '-' || e.key === '_') {
-      cam.zoom = Math.max(0.42, cam.zoom * 0.86);
+      cam.zoom = Math.max(getMinZoom(), cam.zoom * 0.86);
       return;
     } else if (lk === 'c' || e.key === 'Home') {
       if (state.playMode.active) centerCameraOnGrid(state.playMode.ballX, state.playMode.ballY);
@@ -539,7 +601,8 @@ window.addEventListener('keydown', (e) => {
       return;
     } else if (e.key === '?' || e.key === '/') {
       e.preventDefault();
-      state.pendingTee = null;
+      cancelPlacementModes();
+      mobileDrawerOpen = false;
       modal = 'settings';
       audioEngine.playSfx('ui_modal_open', state.settings);
       renderModal();
@@ -550,7 +613,7 @@ window.addEventListener('keydown', (e) => {
       const pm = state.playMode;
       if (e.key === 'Enter') {
         e.preventDefault();
-        triggerSwingStep(state);
+        handleSwingWithAutoCenter();
         renderHud();
       } else if (lk === '1' || lk === '2' || lk === '3' || lk === '4' || lk === '5') {
         const shapes: ShotShape[] = ['normal', 'fade_l', 'fade_r', 'loft', 'punch'];
@@ -575,8 +638,10 @@ window.addEventListener('keydown', (e) => {
       e.preventDefault();
       if (state.selectedEntityId) {
         const snap = captureSnapshot(state);
-        const res = demolishBuilding(state, state.selectedEntityId);
+        const delId = state.selectedEntityId;
+        const res = demolishBuilding(state, delId);
         if (res.ok) {
+          cancelPlacementModes(true);
           pushUndoSnapshot(snap);
           window.__cozyGolfDirty = true;
         }
@@ -584,21 +649,21 @@ window.addEventListener('keydown', (e) => {
         updateHudTick();
         renderHud();
       } else {
+        cancelPlacementModes(true);
         state.selectedTool = 'bulldoze';
-        state.pendingTee = null;
         audioEngine.playSfx('ui_click', state.settings);
         showToast('Bulldoze / Demolish active (click trees, props, buildings, or reset turf).');
         renderHud();
       }
     } else if (lk === 'x') {
+      cancelPlacementModes(true);
       state.selectedTool = 'bulldoze';
-      state.pendingTee = null;
       audioEngine.playSfx('ui_click', state.settings);
       showToast('Bulldoze / Demolish tool active.');
       renderHud();
     } else if (lk === 'v' || lk === 'q') {
+      cancelPlacementModes();
       state.selectedTool = 'select';
-      state.pendingTee = null;
       audioEngine.playSfx('ui_click', state.settings);
       renderHud();
     } else if (lk === 'r') {
@@ -631,7 +696,7 @@ window.addEventListener('keydown', (e) => {
           (t) => t.cat === state.selectedCategory && (nextSub === 'all' || t.subcat === nextSub)
         );
         if (matching.length > 0 && !matching.some((t) => t.id === state.selectedTool)) {
-          const first = matching.find((t) => !isToolLocked(state, t.id)) || matching[0];
+          const first = matching.find((t) => !isToolLocked(state, t.id));
           if (first) state.selectedTool = first.id;
         }
         audioEngine.playSfx('ui_tick', state.settings);
@@ -643,13 +708,13 @@ window.addEventListener('keydown', (e) => {
       if (cat) {
         dockCollapsed = false;
         state.selectedCategory = cat;
-        state.pendingTee = null;
+        cancelPlacementModes();
         const activeSub = DOCK_SUBCATS[cat] ? selectedSubcat[cat] || 'all' : 'all';
-        const first =
-          TOOL_CATALOG.find(
-            (t) => t.cat === cat && (activeSub === 'all' || t.subcat === activeSub) && !isToolLocked(state, t.id)
-          ) || TOOL_CATALOG.find((t) => t.cat === cat);
+        const first = TOOL_CATALOG.find(
+          (t) => t.cat === cat && (activeSub === 'all' || t.subcat === activeSub) && !isToolLocked(state, t.id)
+        );
         if (first) state.selectedTool = first.id;
+        else state.selectedTool = 'select';
         audioEngine.playSfx('ui_click', state.settings);
         renderHud();
       }
@@ -727,21 +792,26 @@ window.addEventListener('keydown', (e) => {
         renderHud();
       }
     } else if (lk === 'j') {
-      state.pendingTee = null;
+      cancelPlacementModes();
+      mobileDrawerOpen = false;
       modal = 'resort';
       audioEngine.playSfx('ui_modal_open', state.settings);
       renderModal();
     } else if (lk === 'k') {
-      state.pendingTee = null;
+      cancelPlacementModes();
+      mobileDrawerOpen = false;
       modal = 'skills';
       audioEngine.playSfx('ui_modal_open', state.settings);
       renderModal();
     } else if (lk === 'o') {
-      state.pendingTee = null;
+      cancelPlacementModes();
+      mobileDrawerOpen = false;
       modal = 'tournaments';
       audioEngine.playSfx('ui_modal_open', state.settings);
       renderModal();
     } else if (lk === 'i') {
+      cancelPlacementModes(true);
+      mobileDrawerOpen = false;
       const res = startPlayMode(state, 'full_round');
       if (!res.ok && res.message) showToast(res.message);
       else if (state.holes[0]) {
@@ -813,14 +883,27 @@ canvas.addEventListener('contextmenu', (e) => {
     return;
   }
   if (modal !== 'none' || state.playMode.active) return;
+  if (state.pendingTee || state.movingBuildingId || state.assigningStaffZoneId) {
+    cancelPlacementModes();
+    audioEngine.playSfx('ui_cancel', state.settings);
+    showToast('Cancelled.');
+    renderHud();
+    return;
+  }
   const pick = screenToGrid(e.clientX, e.clientY, cam, window.innerWidth, window.innerHeight, state);
   if (state.selectedTool.startsWith('terrain_')) {
     const res = removeTerrainBrush(state, pick.tileX, pick.tileY);
-    if (res.changed) updateHudTick();
+    if (res.changed) {
+      updateHudTick();
+      renderHud();
+    }
     showToast(res.message);
   } else if (state.selectedTool.startsWith('sculpt_')) {
     const res = lowerTerrainBrush(state, pick.tileX, pick.tileY);
-    if (res.changed) updateHudTick();
+    if (res.changed) {
+      updateHudTick();
+      renderHud();
+    }
     showToast(res.message);
   }
 });
@@ -983,7 +1066,6 @@ canvas.addEventListener('pointerdown', (e) => {
     panCamStartX = cam.x;
     panCamStartY = cam.y;
     if (state.selectedTool === 'select') {
-      isPanning = true;
       return;
     }
     if (isDraggableTool(state.selectedTool)) {
@@ -998,11 +1080,11 @@ canvas.addEventListener('pointerdown', (e) => {
           const res = applyBuilderTool(state, tx, ty);
           if (res.message) showToast(res.message);
           if (res.changed) {
+            dragModified = true;
             updateHudTick();
-            renderHud();
           }
         }
-      }, 55);
+      }, 130);
       return;
     }
     hoverTile =
@@ -1026,7 +1108,14 @@ canvas.addEventListener('pointerdown', (e) => {
   lastPaintedKey = `${pick.tileX},${pick.tileY}`;
   const res = applyBuilderTool(state, pick.tileX, pick.tileY);
   if (res.message) showToast(res.message);
-  if (res.changed) updateHudTick();
+  if (res.changed) {
+    if (isDraggableTool(state.selectedTool)) {
+      dragModified = true;
+      updateHudTick();
+    } else {
+      renderHud();
+    }
+  }
 });
 
 canvas.addEventListener('pointermove', (e) => {
@@ -1047,7 +1136,7 @@ canvas.addEventListener('pointermove', (e) => {
     cam.y -= (midY - pinchLastMidY) / cam.zoom;
 
     const prevZoom = cam.zoom;
-    const nextZoom = Math.max(0.42, Math.min(1.85, prevZoom * (dist / pinchStartDist)));
+    const nextZoom = Math.max(getMinZoom(), Math.min(1.85, prevZoom * (dist / pinchStartDist)));
     if (Math.abs(nextZoom - prevZoom) > 0.0005) {
       const worldX = (midX - window.innerWidth / 2) / prevZoom + cam.x;
       const worldY = (midY - window.innerHeight / 2) / prevZoom + cam.y;
@@ -1071,6 +1160,10 @@ canvas.addEventListener('pointermove', (e) => {
   if (ptr && ptr.pointerType === 'touch' && !isPainting && !isPanning && ptr.maxMove > 11) {
     if (state.playMode.active || !isDraggableTool(state.selectedTool)) {
       clearTouchPaintTimer();
+      panStartX = e.clientX;
+      panStartY = e.clientY;
+      panCamStartX = cam.x;
+      panCamStartY = cam.y;
       isPanning = true;
     }
   }
@@ -1095,6 +1188,7 @@ canvas.addEventListener('pointermove', (e) => {
     if (key !== lastPaintedKey && isDraggableTool(state.selectedTool)) {
       lastPaintedKey = key;
       if (applyBuilderTool(state, hoverTile.x, hoverTile.y).changed) {
+        dragModified = true;
         updateHudTick();
       }
     }
@@ -1105,6 +1199,11 @@ function handlePointerFinish(e: PointerEvent): void {
   const ptr = activePointers.get(e.pointerId);
   activePointers.delete(e.pointerId);
   clearTouchPaintTimer();
+
+  if (dragModified) {
+    dragModified = false;
+    renderHud();
+  }
 
   if (desktopSelectClickPending && ptr && ptr.pointerType !== 'touch') {
     desktopSelectClickPending = false;
@@ -1184,7 +1283,7 @@ canvas.addEventListener(
   (e) => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    cam.zoom = Math.max(0.42, Math.min(1.85, cam.zoom * factor));
+    cam.zoom = Math.max(getMinZoom(), Math.min(1.85, cam.zoom * factor));
   },
   { passive: false }
 );
@@ -1319,14 +1418,19 @@ function renderMoveBanner(): string {
     if (!s) return '';
     return `<div class="move-banner">⌖<strong>Set Patrol Area: ${escapeHtml(s.name)}</strong><span>Click on the course to assign patrol center</span><button class="btn" data-action="cancel-staff-zone">Cancel</button></div>`;
   }
-  if (!state.movingBuildingId) return '';
-  const b = state.buildings.find((x) => x.id === state.movingBuildingId);
-  if (!b) return '';
-  return `<div class="move-banner">${SVG_ICONS.pan}<strong>Move ${escapeHtml(BUILDING_INFO[b.type].label)}</strong><span>Tap a new location</span><button class="btn" data-action="cancel-move">Cancel</button></div>`;
+  if (state.movingBuildingId) {
+    const b = state.buildings.find((x) => x.id === state.movingBuildingId);
+    if (!b) return '';
+    return `<div class="move-banner">${SVG_ICONS.pan}<strong>Move ${escapeHtml(BUILDING_INFO[b.type].label)}</strong><span>Tap a new location</span><button class="btn" data-action="cancel-move">Cancel</button></div>`;
+  }
+  if (state.pendingTee) {
+    return `<div class="move-banner">${SVG_ICONS.catHoles}<strong>Hole Tee Placed</strong><span>Tap or click Green location</span><button class="btn" data-action="cancel-pending-tee">Cancel</button></div>`;
+  }
+  return '';
 }
 
 function renderFanMenu(): string {
-  if (state.selectedEntityId || state.selectedStaffId) return '';
+  if (state.selectedEntityId || state.selectedStaffId || mobileDrawerOpen) return '';
   if (state.playMode.active) {
     return `<div class="fan-menu${state.uiFanOpen ? ' open' : ''}">
       <button class="fan-fab" data-action="toggle-fan" title="Quick actions" aria-label="Quick actions">${SVG_ICONS.menu}</button>
@@ -1340,8 +1444,8 @@ function renderFanMenu(): string {
   return `<div class="fan-menu${state.uiFanOpen ? ' open' : ''}">
     <button class="fan-fab" data-action="toggle-fan" title="Quick actions" aria-label="Quick actions">${SVG_ICONS.menu}</button>
     <div class="fan-items">
-      <button class="fan-item" data-action="undo" title="Undo">${SVG_ICONS.undo}<span>Undo</span></button>
-      <button class="fan-item" data-action="redo" title="Redo">${SVG_ICONS.redo}<span>Redo</span></button>
+      <button class="fan-item" data-action="toggle-mute" title="${state.settings.muted ? 'Unmute Audio' : 'Mute Audio'}">${state.settings.muted ? SVG_ICONS.speakerOff : SVG_ICONS.speaker}<span>${state.settings.muted ? 'Unmute' : 'Mute'}</span></button>
+      <button class="fan-item" data-action="title-screen" title="Title Screen">${SVG_ICONS.home}<span>Title</span></button>
       <button class="fan-item" data-action="save-local" title="Save">${SVG_ICONS.save}<span>Save</span></button>
       <button class="fan-item" data-action="load-local" title="Load">${SVG_ICONS.folder}<span>Load</span></button>
       <button class="fan-item" data-action="open-modal" data-val="settings" title="Settings">${SVG_ICONS.settings}<span>Settings</span></button>
@@ -1350,6 +1454,18 @@ function renderFanMenu(): string {
 }
 
 function renderHud(): void {
+  const prevDrawerScroll = (hudRoot.querySelector('.right-drawer') as HTMLElement | null)?.scrollTop ?? 0;
+  const prevHoleScroll = document.getElementById('hole-list-body')?.scrollTop ?? 0;
+  if (state.selectedEntityId && !state.buildings.some((x) => x.id === state.selectedEntityId)) {
+    state.selectedEntityId = null;
+  }
+  if (state.selectedStaffId && !state.staff.some((x) => x.id === state.selectedStaffId)) {
+    state.selectedStaffId = null;
+  }
+  swingNeedleEl = null;
+  lastNewsKey = '';
+  lastScKey = '';
+  lastLbKey = '';
   const mode = resolveVisualMode(state);
   appEl.setAttribute('data-mode', mode);
   syncUiTheme();
@@ -1435,7 +1551,7 @@ function renderHud(): void {
             <div style="font-size:13px;font-weight:800;color:var(--accent-gold)">${escapeHtml(hole.name)}</div>
             <div class="play-bug-meta">
               <span>PAR ${hole.ratings.par} • ${hole.ratings.yards} YDS • ${hole.ratings.overall.toFixed(1)}★</span>
-              <span id="play-bug-stroke" style="color:#fff;font-weight:700">Stroke ${pm.strokesOnHole + 1}</span>
+              <span id="play-bug-stroke" style="color:var(--text-main);font-weight:700">Stroke ${pm.strokesOnHole + 1}</span>
               <span class="score-pill ${scoreCls}" id="play-bug-score" title="Round Score to Par">${scoreLabel}</span>
             </div>
           </div>
@@ -1452,7 +1568,10 @@ function renderHud(): void {
         <div class="drawer-card">
           <div class="drawer-header">
             <span>${SVG_ICONS.trophy} ${escapeHtml(state.tournament.def?.name ?? 'Leaderboard')}</span>
-            <span>$${state.tournament.def?.purse.toLocaleString()}</span>
+            <div style="display:flex;align-items:center;gap:4px">
+              <span>$${state.tournament.def?.purse.toLocaleString()}</span>
+              <button class="btn sq-btn-xs mobile-only-btn" data-action="toggle-mobile-drawer" title="Close">${SVG_ICONS.close}</button>
+            </div>
           </div>
           <div class="hole-list" id="leaderboard-body"></div>
         </div>
@@ -1466,7 +1585,13 @@ function renderHud(): void {
     rightDrawer = `
       <div class="right-drawer${mOpen}">
         <div class="drawer-card">
-          <div class="drawer-header"><span>📋 Scorecard</span><span id="scorecard-total">In Progress</span></div>
+          <div class="drawer-header">
+            <span>📋 Scorecard</span>
+            <div style="display:flex;align-items:center;gap:4px">
+              <span id="scorecard-total">In Progress</span>
+              <button class="btn sq-btn-xs mobile-only-btn" data-action="toggle-mobile-drawer" title="Close">${SVG_ICONS.close}</button>
+            </div>
+          </div>
           <div class="hole-list" id="scorecard-body"></div>
         </div>
       </div>
@@ -1744,6 +1869,11 @@ function renderHud(): void {
     };
     minimap.addEventListener('pointerdown', (ev) => {
       isMinimapDragging = true;
+      try {
+        minimap.setPointerCapture(ev.pointerId);
+      } catch {
+        // Ignore unsupported pointer capture
+      }
       jumpMinimap(ev);
     });
     minimap.addEventListener('pointermove', (ev) => {
@@ -1752,6 +1882,10 @@ function renderHud(): void {
   }
 
   updateHudTick();
+  const nextDrawer = hudRoot.querySelector('.right-drawer') as HTMLElement | null;
+  if (nextDrawer && prevDrawerScroll > 0) nextDrawer.scrollTop = prevDrawerScroll;
+  const nextHoleList = document.getElementById('hole-list-body');
+  if (nextHoleList && prevHoleScroll > 0) nextHoleList.scrollTop = prevHoleScroll;
 }
 
 function renderPlayDock(): string {
@@ -1789,7 +1923,7 @@ function renderPlayDock(): string {
             <div style="font-size:13px;margin-top:4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <span>Final Score: <strong>${totalStrokes}</strong></span>
               <span class="score-pill ${toParCls}">${toParTxt}</span>
-              ${res ? `<span>• Prize Won: <strong style="color:#82f09e">$${res.prize.toLocaleString()}</strong></span>` : ''}
+              ${res ? `<span>• Prize Won: <strong style="color:var(--accent-green)">$${res.prize.toLocaleString()}</strong></span>` : ''}
             </div>
           </div>
           <button class="btn btn-primary" data-action="exit-play">Return to Course Designer</button>
@@ -1808,7 +1942,7 @@ function renderPlayDock(): string {
       <div class="play-dock">
         <div class="play-header">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <strong style="font-size:16px;color:#82f09e">${escapeHtml(pm.lastShotSummary)}</strong>
+            <strong style="font-size:16px;color:var(--accent-green)">${escapeHtml(pm.lastShotSummary)}</strong>
             ${lastScore ? `<span class="score-pill ${holeCls}">${lastScore.strokes} (${holeLabel})</span>` : ''}
           </div>
           <button class="btn btn-gold" data-action="next-hole">
@@ -1833,8 +1967,8 @@ function renderPlayDock(): string {
     <div class="play-dock">
       <div class="play-header">
         <div style="font-size:12.5px;color:var(--text-muted)">
-          Stroke <strong style="color:#fff">${pm.strokesOnHole + 1}</strong> •
-          Pin: <strong style="color:#ffe57f">${distYds} yds</strong> •
+          Stroke <strong style="color:var(--text-main)">${pm.strokesOnHole + 1}</strong> •
+          Pin: <strong style="color:var(--accent-gold)">${distYds} yds</strong> •
           ${escapeHtml(pm.lastShotSummary)}
         </div>
         <div class="seg-group" title="Shot Shape">
@@ -1861,8 +1995,8 @@ function renderPlayDock(): string {
         <div class="lie-badge">
           ${liePreviewSvg(terrain)}
           <div>
-            <div style="font-weight:800;color:#fff">${tinfo.label}</div>
-            <div style="font-size:10px;color:${liePct >= 95 ? '#82f09e' : '#f0cf6b'}">Lie: ${liePct}%</div>
+            <div style="font-weight:800;color:var(--text-main)">${tinfo.label}</div>
+            <div style="font-size:10px;color:${liePct >= 95 ? 'var(--accent-green)' : 'var(--accent-gold)'}">Lie: ${liePct}%</div>
             <div class="lie-bar-track"><div class="lie-bar-fill" style="width:${Math.min(100, liePct)}%"></div></div>
           </div>
         </div>
@@ -1873,7 +2007,7 @@ function renderPlayDock(): string {
             const isRec = idx === recClubIdx;
             return `
             <button class="club-btn ${pm.selectedClubIndex === idx ? 'active' : ''}" style="position:relative" data-action="club" data-val="${idx}" title="${c.name} (${yds}y with Power ${state.playerProfile.skills.power}/20)${isRec ? ' • Caddie Pick' : ''}">
-              ${isRec ? '<span style="position:absolute;top:2px;right:4px;font-size:7px;color:#8effb4;line-height:1" aria-hidden="true">●</span>' : ''}
+              ${isRec ? '<span style="position:absolute;top:2px;right:4px;font-size:7px;color:var(--accent-green);line-height:1" aria-hidden="true">●</span>' : ''}
               <span>${c.shortName}</span>
               <span class="club-yds">${yds}y</span>
             </button>`;
@@ -1971,36 +2105,74 @@ function updateHudTick(): void {
 
     const scBody = document.getElementById('scorecard-body');
     if (scBody) {
-      scBody.innerHTML =
-        pm.scores.length === 0
-          ? '<div style="font-size:11px;color:var(--text-muted)">Click the map to aim, select club & shape, then hit SWING!</div>'
-          : pm.scores
-              .map((s) => {
-                const d = s.strokes - s.par;
-                const col = d < 0 ? '#6ce89c' : d > 0 ? '#f08a8a' : '#fff';
-                return `<div class="hole-row"><div class="hole-row-top"><span>Hole #${s.holeNumber} (P${s.par})</span><span style="color:${col}">${s.strokes}</span></div></div>`;
-              })
-              .join('');
+      const scKey = pm.scores.map((s) => `${s.holeNumber}:${s.par}:${s.strokes}`).join('|');
+      if (scKey !== lastScKey || scBody.innerHTML === '') {
+        lastScKey = scKey;
+        scBody.innerHTML =
+          pm.scores.length === 0
+            ? '<div style="font-size:11px;color:var(--text-muted)">Click the map to aim, select club & shape, then hit SWING!</div>'
+            : pm.scores
+                .map((s) => {
+                  const d = s.strokes - s.par;
+                  const col = d < 0 ? 'var(--accent-green)' : d > 0 ? 'var(--accent-danger)' : 'var(--text-main)';
+                  return `<div class="hole-row"><div class="hole-row-top"><span>Hole #${s.holeNumber} (P${s.par})</span><span style="color:${col}">${s.strokes}</span></div></div>`;
+                })
+                .join('');
+      }
     }
 
     const lbBody = document.getElementById('leaderboard-body');
     if (lbBody && state.tournament.active) {
-      lbBody.innerHTML = state.tournament.competitors
-        .map(
-          (c, i) => `
+      const lbKey = state.tournament.competitors
+        .map((c) => `${c.name}:${c.scoreToPar}:${c.holesFinished}`)
+        .join('|');
+      if (lbKey !== lastLbKey || lbBody.innerHTML === '') {
+        lastLbKey = lbKey;
+        lbBody.innerHTML = state.tournament.competitors
+          .map(
+            (c, i) => `
           <div class="hole-row" style="${c.isPlayer ? 'border-color: var(--accent-gold); background: rgba(240,207,107,0.16);' : ''}">
             <div class="hole-row-top">
               <span>#${i + 1} ${escapeHtml(c.name)}</span>
-              <span style="color:${c.scoreToPar < 0 ? '#6ce89c' : c.scoreToPar > 0 ? '#f08a8a' : '#fff'}">
+              <span style="color:${c.scoreToPar < 0 ? 'var(--accent-green)' : c.scoreToPar > 0 ? 'var(--accent-danger)' : 'var(--text-main)'}">
                 ${c.scoreToPar === 0 ? 'E' : c.scoreToPar > 0 ? '+' + c.scoreToPar : c.scoreToPar}
               </span>
             </div>
             <div style="font-size:10px;color:var(--text-muted)">Thru ${c.holesFinished} hole(s)</div>
           </div>`
-        )
-        .join('');
+          )
+          .join('');
+      }
     }
     return;
+  }
+
+  // Live tool & staff dock affordability updates
+  const cashNow = state.economy.cash;
+  document.querySelectorAll<HTMLElement>('.tool-btn[data-tool-hover]').forEach((btn) => {
+    const tid = btn.dataset.toolHover as ToolId | undefined;
+    if (!tid) return;
+    const item = TOOL_CATALOG.find((x) => x.id === tid);
+    if (!item || btn.classList.contains('locked')) return;
+    const minCost = Number(item.cost.split('–')[0].replace(/[^0-9]/g, '')) || 0;
+    btn.classList.toggle('unaffordable', minCost > 0 && cashNow < minCost);
+  });
+  if (state.selectedCategory === 'staff') {
+    const hireCosts: Record<string, number> = { groundskeeper: 400, drinkcart: 600, marshal: 500, caddy: 550 };
+    document.querySelectorAll<HTMLElement>('.staff-hire-group [data-action="hire"]').forEach((btn) => {
+      const role = btn.dataset.val || '';
+      const hc = hireCosts[role] || 0;
+      btn.classList.toggle('unaffordable', cashNow < hc);
+    });
+    document.querySelectorAll<HTMLButtonElement>('.staff-card [data-action="upgrade-staff"]').forEach((btn) => {
+      const st = state.staff.find((x) => x.id === btn.dataset.val);
+      if (!st) return;
+      const lv = st.level || 1;
+      const upgCost = getStaffUpgradeCost(st.role, lv);
+      const ok = lv < 5 && cashNow >= upgCost;
+      btn.disabled = !ok;
+      btn.classList.toggle('btn-primary', ok);
+    });
   }
 
   setText('holes-header', `Holes (${state.holes.length}/18)`);
@@ -2044,7 +2216,7 @@ function updateHudTick(): void {
                 ? `<div class="hole-details">
                     ${renameHtml}
                     <div style="font-size:9.5px;color:var(--text-muted);margin-bottom:4px">
-                      <span style="color:#8effb4;font-weight:700">${escapeHtml(h.ratings.archetypeLabel)}</span> • ${h.ratings.yards}y${avg}
+                      <span style="color:var(--accent-green);font-weight:700">${escapeHtml(h.ratings.archetypeLabel)}</span> • ${h.ratings.yards}y${avg}
                     </div>
                     <div class="mini-bars">
                       <div>Len<div class="mini-bar-track"><div class="mini-bar-fill" style="width:${h.ratings.lengthScore}%;background:#59c987"></div></div></div>
@@ -2082,14 +2254,23 @@ function updateHudTick(): void {
 
   const newsBody = document.getElementById('news-list-body');
   if (newsBody) {
-    newsBody.innerHTML = state.news
+    const newsKey = state.news
       .slice(0, 6)
-      .map((n) => `<div class="news-item ${n.kind}"><strong>D${n.day}:</strong> ${escapeHtml(n.text)}</div>`)
-      .join('');
+      .map((n) => `${n.day}:${n.kind}:${n.text}`)
+      .join('|');
+    if (newsKey !== lastNewsKey || newsBody.innerHTML === '') {
+      lastNewsKey = newsKey;
+      newsBody.innerHTML = state.news
+        .slice(0, 6)
+        .map((n) => `<div class="news-item ${n.kind}"><strong>D${n.day}:</strong> ${escapeHtml(n.text)}</div>`)
+        .join('');
+    }
   }
 
   const mm = document.getElementById('minimap-canvas') as HTMLCanvasElement | null;
-  if (mm) renderMinimapCanvas(mm, state, cam, window.innerWidth, window.innerHeight);
+  if (mm && mm.offsetParent !== null) {
+    renderMinimapCanvas(mm, state, cam, window.innerWidth, window.innerHeight);
+  }
 }
 
 function renderSaveLoadModal(modeKind: 'save' | 'load'): string {
@@ -2101,7 +2282,7 @@ function renderSaveLoadModal(modeKind: 'save' | 'load'): string {
     return `
       <div class="save-slot ${sum ? 'filled' : 'empty'}">
         <div class="save-slot-info">
-          <div class="save-slot-title">Slot ${slot}${sum ? ` <span class="save-slot-tag">${biomeName}</span>` : ''}</div>
+          <div class="save-slot-title">Slot ${slot}${sum ? ` <span class="save-slot-tag">${escapeHtml(biomeName)}</span>` : ''}</div>
           <div class="save-slot-meta">${sum ? `${escapeHtml(sum.courseName)} • ${sum.holes} holes • $${sum.cash.toLocaleString()} • ${formatSaveTime(sum.savedAt)}` : 'Empty slot'}</div>
         </div>
         <div class="save-slot-actions">
@@ -2181,11 +2362,23 @@ function renderModal(): void {
   }
 
   if (modal === 'welcome') {
-    modalRoot.innerHTML = `
+    const shortcutsHtml = isCoarseDevice()
+      ? `<span><strong>Drag</strong> Pan</span>
+         <span><strong>Pinch</strong> Zoom</span>
+         <span><strong>Long-Press</strong> Paint</span>
+         <span><strong>Tap Tile / Menu</strong> Place &amp; Inspect</span>
+         <span><strong>Tap Meter</strong> Swing</span>`
+      : `<span><strong>WASD / Drag</strong> Pan</span>
+         <span><strong>Scroll</strong> Zoom</span>
+         <span><strong>R</strong> Rotate</span>
+         <span><strong>M</strong> Compass</span>
+         <span><strong>Ctrl+Z</strong> Undo</span>
+         <span><strong>Space</strong> Pause / Swing</span>`;
+    setModalHtml(`
       <div class="modal-backdrop">
         <div class="modal-card welcome-hero" style="text-align:center;max-width:600px">
           <div class="brand-crest" style="width:48px;height:48px;margin:0 auto 10px;font-size:24px">${SVG_ICONS.crest}</div>
-          <h2 style="margin:0 0 4px;font-size:28px;letter-spacing:.5px;color:#fff">Cozy Golf</h2>
+          <h2 style="margin:0 0 4px;font-size:28px;letter-spacing:.5px;color:var(--text-main)">Cozy Golf</h2>
           <p style="margin:0 0 12px;color:var(--accent-gold);font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:1.6px">Portable Resort Designer &amp; Championship Sim</p>
           <p style="margin:0 0 14px;color:var(--text-muted);font-size:13px;line-height:1.5">
             Sculpt rolling fairways, craft signature holes, manage a thriving 5-star resort, step onto the tee yourself, and host championship tours — all in a single portable app.
@@ -2209,22 +2402,15 @@ function renderModal(): void {
             </button>
           </div>
           ${hasAnySave() ? `<div style="display:flex;justify-content:center;margin-top:4px"><button class="btn" style="padding:8px 18px" data-action="load-local">${SVG_ICONS.folder} Resume Saved Resort</button></div>` : ''}
-          <div class="welcome-shortcuts">
-            <span><strong>WASD / Drag</strong> Pan</span>
-            <span><strong>Scroll</strong> Zoom</span>
-            <span><strong>R</strong> Rotate</span>
-            <span><strong>M</strong> Compass</span>
-            <span><strong>Ctrl+Z</strong> Undo</span>
-            <span><strong>Space</strong> Pause / Swing</span>
-          </div>
+          <div class="welcome-shortcuts">${shortcutsHtml}</div>
         </div>
       </div>
-    `;
+    `);
     return;
   }
 
   if (modal === 'save' || modal === 'load') {
-    modalRoot.innerHTML = renderSaveLoadModal(modal);
+    setModalHtml(renderSaveLoadModal(modal));
     return;
   }
 
@@ -2236,7 +2422,7 @@ function renderModal(): void {
       links: '#5b8c74',
       tropical: '#20b2aa',
     };
-    modalRoot.innerHTML = `
+    setModalHtml(`
       <div class="modal-backdrop" data-action="backdrop-close">
         <div class="modal-card">
           <div class="modal-title-row">
@@ -2339,7 +2525,7 @@ function renderModal(): void {
           </div>
         </div>
       </div>
-    `;
+    `);
     return;
   }
 
@@ -2451,7 +2637,7 @@ function renderModal(): void {
                   ${
                     isOpen
                       ? `<div class="resort-row-details">
-                          <span>Wage: <strong style="color:#ffadad">-$${s.wage}/d</strong> • ${rev ? `Service: <strong style="color:#8effb4">+$${rev}</strong>` : 'Course Support'} • <strong>${typeof s.patrolX === 'number' ? `Area r=${curRad}` : 'Free Roam'}</strong></span>
+                          <span>Wage: <strong class="theme-bad">-$${s.wage}/d</strong> • ${rev ? `Service: <strong class="theme-ok">+$${rev}</strong>` : 'Course Support'} • <strong>${typeof s.patrolX === 'number' ? `Area r=${curRad}` : 'Free Roam'}</strong></span>
                           <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
                             <button class="btn btn-mini" data-action="assign-staff-zone" data-val="${escapeHtml(s.id)}">⌖ Set Area</button>
                             ${
@@ -2537,7 +2723,7 @@ function renderModal(): void {
                   ${
                     isOpen
                       ? `<div class="resort-row-details">
-                          <span>Fee: <strong style="color:#8effb4">+$${scaledFee}</strong> • Upkeep: <strong style="color:#ffadad">-$${scaledUpkeep}/d</strong> • Cap: <strong>+${scaledCap}</strong></span>
+                          <span>Fee: <strong class="theme-ok">+$${scaledFee}</strong> • Upkeep: <strong class="theme-bad">-$${scaledUpkeep}/d</strong> • Cap: <strong>+${scaledCap}</strong></span>
                           <div style="display:flex;gap:5px">
                             <button class="btn btn-mini" data-action="focus-building" data-val="${escapeHtml(b.id)}">⌖ Locate</button>
                             <button class="btn btn-danger btn-mini" data-action="demolish-building" data-val="${escapeHtml(b.id)}">Sell +$${refund.toLocaleString()}</button>
@@ -2562,10 +2748,10 @@ function renderModal(): void {
           </div>
 
           <div class="kpi-strip">
-            <div class="kpi-card"><span>Funds</span><strong style="color:#8effb4">$${Math.round(state.economy.cash).toLocaleString()}</strong></div>
+            <div class="kpi-card"><span>Funds</span><strong class="theme-ok">$${Math.round(state.economy.cash).toLocaleString()}</strong></div>
             <div class="kpi-card"><span>Course Rating</span><strong style="color:var(--accent-gold)">${state.economy.courseRating.toFixed(1)}★</strong></div>
             <div class="kpi-card"><span>Golfers / Cap</span><strong>${state.golfers.length} / ${cap}</strong></div>
-            <div class="kpi-card"><span>Daily Costs</span><strong style="color:#ffadad">-$${totalCosts.toLocaleString()}/d</strong></div>
+            <div class="kpi-card"><span>Daily Costs</span><strong class="theme-bad">-$${totalCosts.toLocaleString()}/d</strong></div>
           </div>
 
           <div class="setting-row">
@@ -2649,7 +2835,7 @@ function renderModal(): void {
             state.economy.ledger.length === 0
               ? '<div style="font-size:12px;color:var(--text-muted)">Ledger updates at the end of Day 1.</div>'
               : `
-            <table class="ledger-table">
+            <div class="ledger-scroll"><table class="ledger-table">
               <thead><tr><th>Day</th><th>Golfers</th><th>Greens</th><th>Amenities</th><th>Costs</th><th>Net</th></tr></thead>
               <tbody>
                 ${state.economy.ledger
@@ -2662,12 +2848,12 @@ function renderModal(): void {
                     <td>$${l.greensFees.toLocaleString()}</td>
                     <td>$${l.amenityIncome.toLocaleString()}</td>
                     <td>-$${(l.upkeep + l.staffWages).toLocaleString()}</td>
-                    <td style="font-weight:700;color:${l.net >= 0 ? '#82f09e' : '#f08080'}">${l.net >= 0 ? '+' : '-'}$${Math.abs(l.net).toLocaleString()}</td>
+                    <td style="font-weight:700;color:${l.net >= 0 ? 'var(--accent-green)' : 'var(--accent-danger)'}">${l.net >= 0 ? '+' : '-'}$${Math.abs(l.net).toLocaleString()}</td>
                   </tr>`
                   )
                   .join('')}
               </tbody>
-            </table>`
+            </table></div>`
           }
         </div>
       </div>
@@ -2677,7 +2863,7 @@ function renderModal(): void {
 
   if (modal === 'tournaments') {
     const wonIds = state.tournament.completedTrophies;
-    modalRoot.innerHTML = `
+    setModalHtml(`
       <div class="modal-backdrop" data-action="backdrop-close">
         <div class="modal-card">
           <div class="modal-title-row">
@@ -2710,15 +2896,15 @@ function renderModal(): void {
               <div class="tournament-card">
                 <div>
                   <div style="font-weight:800;font-size:14px;color:var(--accent-gold)">
-                    ${t.trophyIcon} ${t.name} ${won ? '<span style="color:#82f09e;font-size:11px">★ CHAMPION</span>' : ''}
+                    ${t.trophyIcon} ${t.name} ${won ? '<span class="theme-ok" style="font-size:11px">★ CHAMPION</span>' : ''}
                   </div>
                   <div style="font-size:11.5px;color:var(--text-muted);margin-top:3px">
-                    Req: <span style="color:${okHoles ? '#82f09e' : '#f08080'}">${t.minHoles}+ Holes</span> •
-                    <span style="color:${okRating ? '#82f09e' : '#f08080'}">${t.minRating.toFixed(1)}★ Rating</span> •
+                    Req: <span style="color:${okHoles ? 'var(--accent-green)' : 'var(--accent-danger)'}">${t.minHoles}+ Holes</span> •
+                    <span style="color:${okRating ? 'var(--accent-green)' : 'var(--accent-danger)'}">${t.minRating.toFixed(1)}★ Rating</span> •
                     Host Fee: $${t.entryFee.toLocaleString()}
                   </div>
                   <div style="font-size:12px;margin-top:2px">
-                    1st Prize Purse: <strong style="color:#82f09e">$${t.purse.toLocaleString()}</strong> • +${t.reputationReward} Reputation
+                    1st Prize Purse: <strong class="theme-ok">$${t.purse.toLocaleString()}</strong> • +${t.reputationReward} Reputation
                   </div>
                 </div>
                 <button class="btn ${canHost ? 'btn-gold' : ''}" data-action="host-tournament" data-val="${t.id}" ${canHost ? '' : 'disabled'}>
@@ -2729,7 +2915,7 @@ function renderModal(): void {
           }).join('')}
         </div>
       </div>
-    `;
+    `);
   } else if (modal === 'skills') {
     const prof = state.playerProfile;
     const hasRange = state.buildings.some((b) => b.type === 'driving_range');
@@ -2771,7 +2957,7 @@ function renderModal(): void {
       },
     ];
 
-    modalRoot.innerHTML = `
+    setModalHtml(`
       <div class="modal-backdrop" data-action="backdrop-close">
         <div class="modal-card">
           <div class="modal-title-row">
@@ -2828,7 +3014,7 @@ function renderModal(): void {
           </div>
         </div>
       </div>
-    `;
+    `);
   }
 }
 
@@ -2881,7 +3067,19 @@ hudRoot.addEventListener('mouseout', (e) => {
 document.addEventListener(
   'pointerdown',
   (e) => {
-    if (state.uiFanOpen && !(e.target as HTMLElement).closest('.fan-menu')) {
+    const tgt = e.target as HTMLElement | null;
+    if (tgt && state.playMode.active && modal === 'none') {
+      const swingEl = tgt.closest('[data-action="swing"], .swing-bar') as HTMLButtonElement | null;
+      if (swingEl && !swingEl.disabled && state.playMode.phase !== 'ball_in_motion') {
+        lastSwingPointerMs = performance.now();
+        audioEngine.unlock();
+        handleSwingWithAutoCenter();
+        window.__cozyGolfDirty = true;
+        renderHud();
+        return;
+      }
+    }
+    if (state.uiFanOpen && (!tgt || !tgt.closest('.fan-menu'))) {
       state.uiFanOpen = false;
       renderHud();
     }
@@ -2890,9 +3088,9 @@ document.addEventListener(
 );
 
 document.addEventListener('click', (e) => {
+  audioEngine.unlock();
   const el = (e.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
   if (!el) return;
-  audioEngine.unlock();
 
   const action = el.dataset.action!;
   const val = el.dataset.val ?? '';
@@ -2946,7 +3144,11 @@ document.addEventListener('click', (e) => {
       if (modal === 'settings') renderModal();
       break;
     case 'toggle-drawer':
-      drawerCollapsed = !drawerCollapsed;
+      if (mobileDrawerOpen) {
+        mobileDrawerOpen = false;
+      } else {
+        drawerCollapsed = !drawerCollapsed;
+      }
       audioEngine.playSfx('ui_click', state.settings);
       renderHud();
       break;
@@ -2960,7 +3162,7 @@ document.addEventListener('click', (e) => {
       audioEngine.playSfx('ui_click', state.settings);
       break;
     case 'zoom-out':
-      cam.zoom = Math.max(0.42, cam.zoom * 0.85);
+      cam.zoom = Math.max(getMinZoom(), cam.zoom * 0.85);
       audioEngine.playSfx('ui_click', state.settings);
       break;
     case 'recenter':
@@ -2981,13 +3183,13 @@ document.addEventListener('click', (e) => {
     case 'cat': {
       const cat = val as ToolCategory;
       state.selectedCategory = cat;
-      state.pendingTee = null;
+      cancelPlacementModes();
       const activeSub = DOCK_SUBCATS[cat] ? selectedSubcat[cat] || 'all' : 'all';
-      const first =
-        TOOL_CATALOG.find(
-          (t) => t.cat === cat && (activeSub === 'all' || t.subcat === activeSub) && !isToolLocked(state, t.id)
-        ) || TOOL_CATALOG.find((t) => t.cat === cat);
+      const first = TOOL_CATALOG.find(
+        (t) => t.cat === cat && (activeSub === 'all' || t.subcat === activeSub) && !isToolLocked(state, t.id)
+      );
       if (first) state.selectedTool = first.id;
+      else state.selectedTool = 'select';
       audioEngine.playSfx('ui_click', state.settings);
       renderHud();
       break;
@@ -2995,12 +3197,12 @@ document.addEventListener('click', (e) => {
     case 'subcat': {
       const nextSub = val || 'all';
       selectedSubcat[state.selectedCategory] = nextSub;
-      state.pendingTee = null;
+      cancelPlacementModes();
       const matching = TOOL_CATALOG.filter(
         (t) => t.cat === state.selectedCategory && (nextSub === 'all' || t.subcat === nextSub)
       );
       if (matching.length > 0 && !matching.some((t) => t.id === state.selectedTool)) {
-        const first = matching.find((t) => !isToolLocked(state, t.id)) || matching[0];
+        const first = matching.find((t) => !isToolLocked(state, t.id));
         if (first) state.selectedTool = first.id;
       }
       audioEngine.playSfx('ui_click', state.settings);
@@ -3014,14 +3216,15 @@ document.addEventListener('click', (e) => {
         audioEngine.playSfx('ui_wrong', state.settings);
         break;
       }
+      cancelPlacementModes();
       state.selectedTool = toolId;
-      state.pendingTee = null;
       audioEngine.playSfx('ui_click', state.settings);
       renderHud();
       break;
     }
     case 'cycle-style':
       state.buildingStyle = (state.buildingStyle + 1) % 3;
+      audioEngine.playSfx('ui_tick', state.settings);
       showToast(`Building style ${state.buildingStyle + 1} selected.`);
       renderHud();
       break;
@@ -3034,20 +3237,29 @@ document.addEventListener('click', (e) => {
       renderHud();
       break;
     case 'open-modal':
-      state.pendingTee = null;
+      cancelPlacementModes();
+      mobileDrawerOpen = false;
       modal = val as ModalId;
       audioEngine.playSfx('ui_modal_open', state.settings);
       renderModal();
       break;
     case 'undo':
       if (state.playMode.active) showToast('Exit play before undoing.');
-      else handleUndoAction();
+      else {
+        cancelPlacementModes(true);
+        handleUndoAction();
+      }
       break;
     case 'redo':
       if (state.playMode.active) showToast('Exit play before redoing.');
-      else handleRedoAction();
+      else {
+        cancelPlacementModes(true);
+        handleRedoAction();
+      }
       break;
     case 'title-screen':
+      cancelPlacementModes();
+      mobileDrawerOpen = false;
       modal = 'welcome';
       syncAudioMood();
       audioEngine.playSfx('ui_modal_open', state.settings);
@@ -3060,6 +3272,8 @@ document.addEventListener('click', (e) => {
       renderModal();
       break;
     case 'welcome-play': {
+      cancelPlacementModes(true);
+      mobileDrawerOpen = false;
       const res = startPlayMode(state, 'full_round');
       modal = 'none';
       syncAudioMood();
@@ -3072,6 +3286,8 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'play-course': {
+      cancelPlacementModes(true);
+      mobileDrawerOpen = false;
       const res = startPlayMode(state, 'full_round');
       if (!res.ok && res.message) showToast(res.message);
       else if (state.holes[0]) {
@@ -3084,6 +3300,8 @@ document.addEventListener('click', (e) => {
     }
     case 'play-single-hole': {
       e.stopPropagation();
+      cancelPlacementModes(true);
+      mobileDrawerOpen = false;
       const idx = Number(val);
       const res = startPlayMode(state, 'single_hole', idx);
       if (res.ok && state.holes[idx]) {
@@ -3096,7 +3314,14 @@ document.addEventListener('click', (e) => {
     }
     case 'exit-play':
       exitPlayMode(state);
+      mobileDrawerOpen = false;
       syncAudioMood();
+      renderHud();
+      break;
+    case 'cancel-pending-tee':
+      state.pendingTee = null;
+      audioEngine.playSfx('ui_cancel', state.settings);
+      showToast('Hole placement cancelled.');
       renderHud();
       break;
     case 'focus-hole': {
@@ -3177,6 +3402,10 @@ document.addEventListener('click', (e) => {
         state.holes.forEach((h, i) => {
           h.number = i + 1;
         });
+        for (const g of state.golfers) {
+          if (g.currentHoleIndex === idx) g.currentHoleIndex = targetIdx;
+          else if (g.currentHoleIndex === targetIdx) g.currentHoleIndex = idx;
+        }
         holeSortMode = 'order';
         pushUndoSnapshot(snap);
         window.__cozyGolfDirty = true;
@@ -3195,7 +3424,8 @@ document.addEventListener('click', (e) => {
       renderHud();
       break;
     case 'swing':
-      triggerSwingStep(state);
+      if (performance.now() - lastSwingPointerMs < 400) break;
+      handleSwingWithAutoCenter();
       window.__cozyGolfDirty = true;
       renderHud();
       break;
@@ -3232,6 +3462,8 @@ document.addEventListener('click', (e) => {
     case 'host-tournament': {
       const def = TOURNAMENTS.find((t) => t.id === val);
       if (!def) break;
+      cancelPlacementModes(true);
+      mobileDrawerOpen = false;
       const res = startPlayMode(state, 'tournament', 0, def);
       if (!res.ok && res.message) {
         showToast(res.message);
@@ -3538,10 +3770,11 @@ document.addEventListener('click', (e) => {
       const prevLen = state.staff.length;
       fireStaff(state, val);
       if (state.staff.length !== prevLen) {
+        if (state.assigningStaffZoneId === val) state.assigningStaffZoneId = null;
+        if (state.selectedStaffId === val) state.selectedStaffId = null;
         pushUndoSnapshot(snap);
         window.__cozyGolfDirty = true;
       }
-      if (state.selectedStaffId === val) state.selectedStaffId = null;
       updateHudTick();
       renderHud();
       if (modal === 'resort') renderModal();
@@ -3637,6 +3870,8 @@ document.addEventListener('click', (e) => {
       const snap = captureSnapshot(state);
       const res = demolishBuilding(state, val);
       if (res.ok) {
+        if (state.selectedEntityId === val) state.selectedEntityId = null;
+        if (state.movingBuildingId === val) state.movingBuildingId = null;
         pushUndoSnapshot(snap);
         window.__cozyGolfDirty = true;
       }
@@ -3789,6 +4024,7 @@ document.addEventListener('click', (e) => {
     }
     case 'import-json': {
       if (state.playMode.active) {
+        audioEngine.playSfx('ui_wrong', state.settings);
         showToast('Finish or exit the current round before importing.');
         break;
       }
@@ -3805,6 +4041,7 @@ document.addEventListener('click', (e) => {
           if (loaded) {
             applyLoadedResortState(loaded, `Imported "${loaded.courseName}"!`);
           } else {
+            audioEngine.playSfx('ui_wrong', state.settings);
             showToast('Invalid Cozy Golf save file.');
           }
         };
@@ -3837,6 +4074,8 @@ document.addEventListener('click', (e) => {
       clearProceduralBuildingCache();
       state = createBlankResortState(nextTheme, names[nextTheme]);
       clearHistory();
+      cancelPlacementModes(true);
+      resetUiPanelStates();
       state.settings = prevSettings;
       state.playerProfile = prevProfile;
       state.tournament.completedTrophies = prevTrophies;
@@ -3878,6 +4117,8 @@ document.addEventListener('click', (e) => {
       clearProceduralBuildingCache();
       state = createRandomResortState(nextTheme, names[nextTheme]);
       clearHistory();
+      cancelPlacementModes(true);
+      resetUiPanelStates();
       state.settings = prevSettings;
       state.playerProfile = prevProfile;
       state.tournament.completedTrophies = prevTrophies;
@@ -3903,6 +4144,8 @@ function applyLoadedResortState(loaded: GameState, toastMsg: string): void {
   state = loaded;
   syncIsoView(state);
   clearHistory();
+  cancelPlacementModes(true);
+  resetUiPanelStates();
   modal = 'none';
   needsModalBgRender = true;
   lastAutosaveDay = state.economy.day;
@@ -3989,8 +4232,10 @@ function gameLoop(now: number): void {
   }
 
   if (state.playMode.active && (state.playMode.phase === 'swing_power' || state.playMode.phase === 'swing_accuracy')) {
-    const needle = document.querySelector('.swing-needle') as HTMLElement | null;
-    if (needle) needle.style.left = `${(state.playMode.swingMeter * 100).toFixed(1)}%`;
+    if (!swingNeedleEl || !swingNeedleEl.isConnected) {
+      swingNeedleEl = document.querySelector('.swing-needle') as HTMLElement | null;
+    }
+    if (swingNeedleEl) swingNeedleEl.style.left = `${(state.playMode.swingMeter * 100).toFixed(1)}%`;
   }
 
   if (now - lastHudTick > 280) {
@@ -4049,6 +4294,7 @@ document.addEventListener('visibilitychange', () => {
 
 renderHud();
 renderModal();
+syncAudioMood();
 requestAnimationFrame(gameLoop);
 
 if (

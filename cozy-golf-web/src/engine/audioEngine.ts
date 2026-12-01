@@ -234,6 +234,7 @@ export class AudioEngine {
   private bgmDelaySend: GainNode | null = null;
   private ambientBus: GainNode | null = null;
   private ambientWindFilter: BiquadFilterNode | null = null;
+  private ambientWindLfo: OscillatorNode | null = null;
   private ambientWindGain: GainNode | null = null;
   private ambientBedStarted = false;
   private ambientAccentTimer: number | null = null;
@@ -247,6 +248,7 @@ export class AudioEngine {
   private visHooked = false;
   private lastSettings: SettingsState | null = null;
   private lastTheme: BiomeTheme = 'parkland';
+  private lastMusicTheme: BiomeTheme = 'parkland';
   private lastMood: BgmMood = 'build';
   private lastWindSpeed = 5;
   private lastTimeOfDay = 0.25;
@@ -258,11 +260,21 @@ export class AudioEngine {
   private lastPlayedAt = new Map<string, number>();
   private activeSfxVoices = 0;
 
+  private restoreMasterGain(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    this.masterGain.gain.cancelScheduledValues?.(now);
+    this.masterGain.gain.setTargetAtTime(1.0, now, 0.05);
+  }
+
   unlock(): void {
     this.unlocked = true;
     this.ensureGraph();
     if (this.ctx && this.ctx.state === 'suspended' && !this.hidden) {
       void this.ctx.resume().catch(() => {});
+    }
+    if (!this.hidden) {
+      this.restoreMasterGain();
     }
     if (this.lastSettings) {
       this.syncMusic(this.lastTheme, this.lastSettings, this.lastMood);
@@ -278,14 +290,15 @@ export class AudioEngine {
       const now = this.ctx.currentTime;
       if (document.hidden) {
         this.hidden = true;
+        this.masterGain.gain.cancelScheduledValues?.(now);
         this.masterGain.gain.setTargetAtTime(0.0001, now, 0.03);
         void this.ctx.suspend?.().catch(() => {});
       } else {
         this.hidden = false;
-        if (this.unlocked && !this.lastSettings?.muted) {
+        this.restoreMasterGain();
+        if (this.unlocked) {
           void this.ctx.resume?.().catch(() => {});
           this.nextStepTime = this.ctx.currentTime + 0.06;
-          this.masterGain.gain.setTargetAtTime(1.0, now, 0.06);
         }
       }
     });
@@ -413,16 +426,20 @@ export class AudioEngine {
   }
 
   syncMusic(theme: BiomeTheme, settings: SettingsState, mood: BgmMood = this.lastMood): void {
-    const themeChanged = this.lastTheme !== theme;
+    const themeChanged = this.lastMusicTheme !== theme;
     const moodChanged = this.lastMood !== mood;
     this.lastSettings = settings;
     this.lastTheme = theme;
+    this.lastMusicTheme = theme;
     this.lastMood = mood;
 
     if (!this.unlocked) return;
     if (!this.ensureGraph() || !this.ctx || !this.bgmBus) return;
     if (this.ctx.state === 'suspended' && !this.hidden) {
       void this.ctx.resume().catch(() => {});
+    }
+    if (!this.hidden) {
+      this.restoreMasterGain();
     }
 
     const now = this.ctx.currentTime;
@@ -457,7 +474,10 @@ export class AudioEngine {
         return;
       }
       if (this.ctx.state !== 'running') return;
-      const spec = BIOME_BGM[this.lastTheme] || BIOME_BGM.parkland;
+      if (this.nextStepTime < this.ctx.currentTime - 0.25) {
+        this.nextStepTime = this.ctx.currentTime + 0.05;
+      }
+      const spec = BIOME_BGM[this.lastMusicTheme] || BIOME_BGM.parkland;
       const moodTempo = this.lastMood === 'title' ? 0.92 : this.lastMood === 'tournament' ? 1.07 : 1.0;
       const eighthDur = 60 / (spec.bpm * moodTempo) / 2;
 
@@ -671,6 +691,9 @@ export class AudioEngine {
     this.lastTimeOfDay = timeOfDay;
     this.lastSettings = settings;
     if (!this.unlocked || !this.ensureGraph() || !this.ctx || !this.ambientBus) return;
+    if (!this.hidden) {
+      this.restoreMasterGain();
+    }
 
     const now = this.ctx.currentTime;
     const ambVol = settings.ambientVolume ?? 0.45;
@@ -707,6 +730,7 @@ export class AudioEngine {
           lfo.connect(lfoGain);
           lfoGain.connect(wf.frequency);
           lfo.start(now);
+          this.ambientWindLfo = lfo;
           bed.connect(wf);
           wf.connect(wg);
           this.ambientWindFilter = wf;
@@ -719,6 +743,11 @@ export class AudioEngine {
       } catch {
         // Ignore ambience bed error
       }
+    }
+
+    if (this.ambientWindLfo) {
+      const lfoHz = theme === 'links' || theme === 'tropical' ? 0.13 : 0.09;
+      this.ambientWindLfo.frequency.setTargetAtTime(lfoHz, now, 0.35);
     }
 
     if (this.ambientWindFilter) {
@@ -816,6 +845,7 @@ export class AudioEngine {
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => {});
     }
+    this.restoreMasterGain();
 
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const cooldown = opts.cooldownMs ?? DEFAULT_COOLDOWNS[key] ?? 45;
@@ -844,7 +874,12 @@ export class AudioEngine {
 
     const trackVoice = (dur: number, fn: () => void) => {
       this.activeSfxVoices++;
-      fn();
+      try {
+        fn();
+      } catch {
+        this.activeSfxVoices = Math.max(0, this.activeSfxVoices - 1);
+        return;
+      }
       if (typeof window !== 'undefined' && window.setTimeout) {
         window.setTimeout(() => {
           this.activeSfxVoices = Math.max(0, this.activeSfxVoices - 1);

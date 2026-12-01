@@ -55,33 +55,70 @@ function getIsoDepth(gx: number, gy: number): number {
 
 const sortListCache: Array<{ depth: number; draw: () => void }> = [];
 
-function renderConnectedBunkers(
-  ctx: CanvasRenderingContext2D,
-  state: GameState,
-  cam: CameraState,
-  w: number,
-  h: number,
-  zoom: number,
-  mode: AssetMode
-): void {
-  const W = state.mapWidth;
-  const visited = new Set<number>();
-  const pat =
-    mode === 'original'
-      ? originalAssets.getTexturePattern(ctx, state.theme, 'sand', false)
-      : proceduralSprites.getTerrainPattern(ctx, state.theme, 'sand', 0);
-  const fillStyle = pat ?? BIOMES[state.theme].sand[0];
-  const expand = 1.025;
-  const cornerPt = (cx: number, cy: number) => gridToScreen(cx, cy, getInterpolatedElevation(state, cx, cy), cam, w, h);
+interface CachedGradient {
+  key: string;
+  grad: CanvasGradient;
+}
+let cachedBgGrad: CachedGradient | null = null;
+let cachedSunGrad: CachedGradient | null = null;
+let cachedVigGrad: CachedGradient | null = null;
 
+const isCoarseRenderPointer =
+  typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+
+function getPathSideAxis(
+  state: GameState,
+  tx: number,
+  ty: number,
+  tileRot: number
+): { sx: number; sy: number } {
+  const pN = getTile(state, tx, ty - 1)?.terrain === 'path';
+  const pS = getTile(state, tx, ty + 1)?.terrain === 'path';
+  const pW = getTile(state, tx - 1, ty)?.terrain === 'path';
+  const pE = getTile(state, tx + 1, ty)?.terrain === 'path';
+  const ns = pN || pS;
+  const we = pW || pE;
+  if (ns && !we) return { sx: 1, sy: 0 };
+  if (we && !ns) return { sx: 0, sy: 1 };
+  if ((pN && pE) || (pS && pW)) return { sx: 0.707, sy: 0.707 };
+  if ((pN && pW) || (pS && pE)) return { sx: 0.707, sy: -0.707 };
+  return (tileRot & 1) === 0 ? { sx: 0, sy: 1 } : { sx: 1, sy: 0 };
+}
+
+function getInwardBenchVariant(sideSx: number, sideSy: number, sgn: number, mapRot: number): number {
+  const tx = -sideSx * sgn;
+  const ty = -sideSy * sgn;
+  const [vx, vy] =
+    mapRot === 1 ? [-ty, tx] : mapRot === 2 ? [-tx, -ty] : mapRot === 3 ? [ty, -tx] : [tx, ty];
+  const dsx = vx - vy;
+  const dsy = vx + vy;
+  if (dsx >= 0) return dsy >= 0 ? 0 : 3;
+  return dsy >= 0 ? 1 : 2;
+}
+
+interface BunkerCacheEntry {
+  groups: Tile[][];
+  rev: number;
+  w: number;
+  h: number;
+}
+const bunkerGroupCache = new WeakMap<GameState, BunkerCacheEntry>();
+
+function getBunkerGroups(state: GameState): Tile[][] {
+  const rev = state.__rev ?? -1;
+  const cached = bunkerGroupCache.get(state);
+  if (cached && cached.rev === rev && cached.w === state.mapWidth && cached.h === state.mapHeight) {
+    return cached.groups;
+  }
+  const W = state.mapWidth;
+  const visited = new Uint8Array(state.tiles.length);
+  const groups: Tile[][] = [];
   for (let i = 0; i < state.tiles.length; i++) {
     const startTile = state.tiles[i];
-    if (!startTile || startTile.terrain !== 'sand' || visited.has(i)) continue;
-
+    if (!startTile || startTile.terrain !== 'sand' || visited[i]) continue;
     const stack = [i];
     const group: Tile[] = [];
-    visited.add(i);
-
+    visited[i] = 1;
     while (stack.length > 0) {
       const cur = stack.pop()!;
       const t = state.tiles[cur];
@@ -95,20 +132,52 @@ function renderConnectedBunkers(
         const nb = getTile(state, t.x + dx, t.y + dy);
         if (!nb || nb.terrain !== 'sand') continue;
         const ni = nb.y * W + nb.x;
-        if (!visited.has(ni)) {
-          visited.add(ni);
+        if (!visited[ni]) {
+          visited[ni] = 1;
           stack.push(ni);
         }
       }
     }
+    groups.push(group);
+  }
+  bunkerGroupCache.set(state, { groups, rev, w: state.mapWidth, h: state.mapHeight });
+  return groups;
+}
 
+function renderConnectedBunkers(
+  ctx: CanvasRenderingContext2D,
+  state: GameState,
+  cam: CameraState,
+  w: number,
+  h: number,
+  zoom: number,
+  mode: AssetMode
+): void {
+  const groups = getBunkerGroups(state);
+  if (groups.length === 0) return;
+
+  const pat =
+    mode === 'original'
+      ? originalAssets.getTexturePattern(ctx, state.theme, 'sand', false)
+      : proceduralSprites.getTerrainPattern(ctx, state.theme, 'sand', 0);
+  const fillStyle = pat ?? BIOMES[state.theme].sand[0];
+  const expand = 1.025;
+  const marginX = TILE_W * zoom * 2.5;
+  const marginY = TILE_H * zoom * 4.5;
+  const cornerPt = (cx: number, cy: number) => gridToScreen(cx, cy, getInterpolatedElevation(state, cx, cy), cam, w, h);
+
+  ctx.save();
+  for (const group of groups) {
     for (const t of group) {
+      const mid = gridToScreen(t.x + 0.5, t.y + 0.5, getInterpolatedElevation(state, t.x + 0.5, t.y + 0.5), cam, w, h);
+      if (mid.sx < -marginX || mid.sx > w + marginX || mid.sy < -marginY || mid.sy > h + marginY) {
+        continue;
+      }
       const nSand = getTile(state, t.x, t.y - 1)?.terrain === 'sand';
       const eSand = getTile(state, t.x + 1, t.y)?.terrain === 'sand';
       const sSand = getTile(state, t.x, t.y + 1)?.terrain === 'sand';
       const wSand = getTile(state, t.x - 1, t.y)?.terrain === 'sand';
 
-      const mid = gridToScreen(t.x + 0.5, t.y + 0.5, getInterpolatedElevation(state, t.x + 0.5, t.y + 0.5), cam, w, h);
       const pushOut = (pt: { sx: number; sy: number }) => ({
         sx: mid.sx + (pt.sx - mid.sx) * expand,
         sy: mid.sy + (pt.sy - mid.sy) * expand,
@@ -192,6 +261,7 @@ function renderConnectedBunkers(
       ctx.stroke();
     }
   }
+  ctx.restore();
 }
 
 export function renderGame(
@@ -208,19 +278,20 @@ export function renderGame(
   const mode = resolveVisualMode(state);
   const biome = BIOMES[state.theme];
 
-  if (mode === 'original') {
+  const bgKey = `${w}x${h}:${mode}:${state.theme}`;
+  if (!cachedBgGrad || cachedBgGrad.key !== bgKey) {
     const bg = ctx.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0, '#18241d');
-    bg.addColorStop(1, '#0e1712');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
-  } else {
-    const bg = ctx.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0, biome.skyBg);
-    bg.addColorStop(1, '#0b1411');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
+    if (mode === 'original') {
+      bg.addColorStop(0, '#18241d');
+      bg.addColorStop(1, '#0e1712');
+    } else {
+      bg.addColorStop(0, biome.skyBg);
+      bg.addColorStop(1, '#0b1411');
+    }
+    cachedBgGrad = { key: bgKey, grad: bg };
   }
+  ctx.fillStyle = cachedBgGrad.grad;
+  ctx.fillRect(0, 0, w, h);
 
   const mw = state.mapWidth;
   const mh = state.mapHeight;
@@ -317,78 +388,63 @@ export function renderGame(
     drawHoleLines(ctx, state, cam, w, h, mode);
   }
 
-  const mapRot = (state.settings?.mapRotation || 0) % 4;
+  const mapRot = (((state.settings?.mapRotation || 0) % 4) + 4) % 4;
   sortListCache.length = 0;
-
-  const getPathSideAxis = (tx: number, ty: number, tileRot: number): { sx: number; sy: number; benchRot: number } => {
-    const pN = getTile(state, tx, ty - 1)?.terrain === 'path';
-    const pS = getTile(state, tx, ty + 1)?.terrain === 'path';
-    const pW = getTile(state, tx - 1, ty)?.terrain === 'path';
-    const pE = getTile(state, tx + 1, ty)?.terrain === 'path';
-    const ns = pN || pS;
-    const we = pW || pE;
-    if (ns && !we) return { sx: 1, sy: 0, benchRot: 1 };
-    if (we && !ns) return { sx: 0, sy: 1, benchRot: 0 };
-    if ((pN && pE) || (pS && pW)) return { sx: 0.707, sy: 0.707, benchRot: (tileRot & 1) };
-    if ((pN && pW) || (pS && pE)) return { sx: 0.707, sy: -0.707, benchRot: (tileRot & 1) };
-    return (tileRot & 1) === 0 ? { sx: 0, sy: 1, benchRot: 0 } : { sx: 1, sy: 0, benchRot: 1 };
-  };
 
   for (let ty = 0; ty < mh; ty++) {
     for (let tx = 0; tx < mw; tx++) {
       const tile = state.tiles[ty * mw + tx];
+      if (tile.prop === 'none') continue;
       const elev = getInterpolatedElevation(state, tx + 0.5, ty + 0.5);
       const pos = gridToScreen(tx + 0.5, ty + 0.5, elev, cam, w, h);
       if (pos.sx < -marginX * 2 || pos.sx > w + marginX * 2 || pos.sy < -marginY * 3 || pos.sy > h + marginY * 2) {
         continue;
       }
-      if (tile.prop !== 'none') {
-        const prop = tile.prop;
-        const propRot = tile.rot ?? 0;
-        const onPath = tile.terrain === 'path' && !prop.startsWith('bridge');
-        const pinfo = PROP_INFO[prop];
+      const prop = tile.prop;
+      const propRot = tile.rot ?? 0;
+      const onPath = tile.terrain === 'path' && !prop.startsWith('bridge');
+      const pinfo = PROP_INFO[prop];
 
-        if (onPath && prop === 'bench') {
-          const side = getPathSideAxis(tx, ty, propRot);
-          const benchVar = (side.benchRot + mapRot) & 3;
-          for (const sgn of [-1, 1] as const) {
-            const wx = tx + 0.5 + side.sx * 0.37 * sgn;
-            const wy = ty + 0.5 + side.sy * 0.37 * sgn;
-            const bElev = getInterpolatedElevation(state, wx, wy);
-            const bPos = gridToScreen(wx, wy, bElev, cam, w, h);
-            sortListCache.push({
-              depth: getIsoDepth(wx, wy),
-              draw: () => drawProp(ctx, prop, bPos.sx, bPos.sy, zoom, mode, opts.timeSec, benchVar, tx * 7 + ty * 13),
-            });
-          }
-        } else if (
-          onPath &&
-          (pinfo.isTree || prop === 'lantern' || prop === 'shrub' || prop === 'yardage_marker')
-        ) {
-          const side = getPathSideAxis(tx, ty, propRot);
-          const sideSign = ((tx * 7 + ty * 13 + propRot) & 1) === 0 ? 1 : -1;
-          const mag = pinfo.isTree ? 0.42 : 0.36;
-          const wx = tx + 0.5 + side.sx * mag * sideSign;
-          const wy = ty + 0.5 + side.sy * mag * sideSign;
-          const sElev = getInterpolatedElevation(state, wx, wy);
-          const sPos = gridToScreen(wx, wy, sElev, cam, w, h);
+      if (onPath && prop === 'bench') {
+        const side = getPathSideAxis(state, tx, ty, propRot);
+        for (const sgn of [-1, 1] as const) {
+          const benchVar = getInwardBenchVariant(side.sx, side.sy, sgn, mapRot);
+          const wx = tx + 0.5 + side.sx * 0.37 * sgn;
+          const wy = ty + 0.5 + side.sy * 0.37 * sgn;
+          const bElev = getInterpolatedElevation(state, wx, wy);
+          const bPos = gridToScreen(wx, wy, bElev, cam, w, h);
           sortListCache.push({
             depth: getIsoDepth(wx, wy),
-            draw: () =>
-              drawProp(ctx, prop, sPos.sx, sPos.sy, zoom, mode, opts.timeSec, (propRot + mapRot) & 3, tx * 7 + ty * 13),
-          });
-        } else {
-          sortListCache.push({
-            depth: getIsoDepth(tx + 0.5, ty + 0.5),
-            draw: () => {
-              if (prop.startsWith('bridge')) {
-                drawIsoBridge(ctx, state, tile, cam, w, h, zoom);
-              } else {
-                drawProp(ctx, prop, pos.sx, pos.sy, zoom, mode, opts.timeSec, (propRot + mapRot) & 3, tx * 7 + ty * 13);
-              }
-            },
+            draw: () => drawProp(ctx, prop, bPos.sx, bPos.sy, zoom, mode, opts.timeSec, benchVar, tx * 7 + ty * 13),
           });
         }
+      } else if (
+        onPath &&
+        (pinfo.isTree || prop === 'lantern' || prop === 'shrub' || prop === 'yardage_marker')
+      ) {
+        const side = getPathSideAxis(state, tx, ty, propRot);
+        const sideSign = ((tx * 7 + ty * 13 + propRot) & 1) === 0 ? 1 : -1;
+        const mag = pinfo.isTree ? 0.42 : 0.36;
+        const wx = tx + 0.5 + side.sx * mag * sideSign;
+        const wy = ty + 0.5 + side.sy * mag * sideSign;
+        const sElev = getInterpolatedElevation(state, wx, wy);
+        const sPos = gridToScreen(wx, wy, sElev, cam, w, h);
+        sortListCache.push({
+          depth: getIsoDepth(wx, wy),
+          draw: () =>
+            drawProp(ctx, prop, sPos.sx, sPos.sy, zoom, mode, opts.timeSec, (propRot + mapRot) & 3, tx * 7 + ty * 13),
+        });
+      } else {
+        sortListCache.push({
+          depth: getIsoDepth(tx + 0.5, ty + 0.5),
+          draw: () => {
+            if (prop.startsWith('bridge')) {
+              drawIsoBridge(ctx, state, tile, cam, w, h, zoom);
+            } else {
+              drawProp(ctx, prop, pos.sx, pos.sy, zoom, mode, opts.timeSec, (propRot + mapRot) & 3, tx * 7 + ty * 13);
+            }
+          },
+        });
       }
     }
   }
@@ -398,13 +454,18 @@ export function renderGame(
     const cy = b.y + b.size / 2;
     const elev = getInterpolatedElevation(state, cx, cy);
     const pos = gridToScreen(cx, cy, elev, cam, w, h);
+    if (pos.sx < -marginX * 3 || pos.sx > w + marginX * 3 || pos.sy < -marginY * 4 || pos.sy > h + marginY * 3) {
+      continue;
+    }
     const depth =
-      Math.max(
-        getIsoDepth(b.x, b.y),
-        getIsoDepth(b.x + b.size, b.y),
-        getIsoDepth(b.x, b.y + b.size),
-        getIsoDepth(b.x + b.size, b.y + b.size)
-      ) - 0.1;
+      b.size > 1
+        ? getIsoDepth(cx, cy) + 0.1
+        : Math.max(
+            getIsoDepth(b.x, b.y),
+            getIsoDepth(b.x + b.size, b.y),
+            getIsoDepth(b.x, b.y + b.size),
+            getIsoDepth(b.x + b.size, b.y + b.size)
+          ) - 0.1;
     sortListCache.push({
       depth,
       draw: () => drawBuilding(ctx, state, b, pos.sx, pos.sy, zoom, mode, opts.timeSec),
@@ -414,22 +475,29 @@ export function renderGame(
   for (const hole of state.holes) {
     const gElev = getInterpolatedElevation(state, hole.greenX + 0.5, hole.greenY + 0.5);
     const gPos = gridToScreen(hole.greenX + 0.5, hole.greenY + 0.5, gElev, cam, w, h);
-    sortListCache.push({
-      depth: getIsoDepth(hole.greenX + 0.5, hole.greenY + 0.5) + 0.05,
-      draw: () => drawFlag(ctx, state, hole, gPos.sx, gPos.sy, zoom, mode, opts.timeSec),
-    });
+    if (gPos.sx >= -marginX * 2 && gPos.sx <= w + marginX * 2 && gPos.sy >= -marginY * 3 && gPos.sy <= h + marginY * 2) {
+      sortListCache.push({
+        depth: getIsoDepth(hole.greenX + 0.5, hole.greenY + 0.5) + 0.05,
+        draw: () => drawFlag(ctx, state, hole, gPos.sx, gPos.sy, zoom, mode, opts.timeSec),
+      });
+    }
 
     const tElev = getInterpolatedElevation(state, hole.teeX + 0.5, hole.teeY + 0.5);
     const tPos = gridToScreen(hole.teeX + 0.5, hole.teeY + 0.5, tElev, cam, w, h);
-    sortListCache.push({
-      depth: getIsoDepth(hole.teeX + 0.5, hole.teeY + 0.5) - 0.05,
-      draw: () => drawTeeMarkers(ctx, hole, tPos.sx, tPos.sy, zoom),
-    });
+    if (tPos.sx >= -marginX * 2 && tPos.sx <= w + marginX * 2 && tPos.sy >= -marginY * 3 && tPos.sy <= h + marginY * 2) {
+      sortListCache.push({
+        depth: getIsoDepth(hole.teeX + 0.5, hole.teeY + 0.5) - 0.05,
+        draw: () => drawTeeMarkers(ctx, hole, tPos.sx, tPos.sy, zoom),
+      });
+    }
   }
 
   for (const s of state.staff) {
     const elev = getInterpolatedElevation(state, s.x, s.y);
     const pos = gridToScreen(s.x, s.y, elev, cam, w, h);
+    if (pos.sx < -marginX * 2 || pos.sx > w + marginX * 2 || pos.sy < -marginY * 3 || pos.sy > h + marginY * 2) {
+      continue;
+    }
     sortListCache.push({
       depth: getIsoDepth(s.x, s.y),
       draw: () => drawStaff(ctx, state, s, pos.sx, pos.sy, zoom),
@@ -440,6 +508,9 @@ export function renderGame(
     for (const g of state.golfers) {
       const elev = getInterpolatedElevation(state, g.x, g.y);
       const pos = gridToScreen(g.x, g.y, elev, cam, w, h);
+      if (pos.sx < -marginX * 2 || pos.sx > w + marginX * 2 || pos.sy < -marginY * 3 || pos.sy > h + marginY * 2) {
+        continue;
+      }
       sortListCache.push({
         depth: getIsoDepth(g.x, g.y),
         draw: () => drawGolfer(ctx, state, g, pos.sx, pos.sy, zoom, mode, state.settings.showBubbles),
@@ -461,6 +532,8 @@ export function renderGame(
 
   if (state.playMode.active) {
     drawPlayModeOverlay(ctx, state, cam, w, h, opts.timeSec);
+  } else {
+    lastPmPhase = null;
   }
 
   vfxEngine.renderWorldVfxOver(ctx, state, cam, w, h);
@@ -488,18 +561,27 @@ export function renderGame(
     ctx.fillRect(0, 0, w, h);
   }
 
-  if (mode !== 'original') {
+  if (mode !== 'original' && !isCoarseRenderPointer) {
     // Subtle directional sunbeam glow from top-left + atmospheric vignette
-    const sunG = ctx.createRadialGradient(w * 0.16, h * 0.12, 20, w * 0.24, h * 0.18, Math.max(w, h) * 0.65);
-    sunG.addColorStop(0, tod > 0.72 ? 'rgba(255, 188, 118, 0.08)' : 'rgba(255, 246, 205, 0.065)');
-    sunG.addColorStop(1, 'rgba(255, 246, 205, 0)');
-    ctx.fillStyle = sunG;
+    const sunBucket = tod > 0.72 ? 'dusk' : 'day';
+    const sunKey = `${w}x${h}:${sunBucket}`;
+    if (!cachedSunGrad || cachedSunGrad.key !== sunKey) {
+      const sunG = ctx.createRadialGradient(w * 0.16, h * 0.12, 20, w * 0.24, h * 0.18, Math.max(w, h) * 0.65);
+      sunG.addColorStop(0, sunBucket === 'dusk' ? 'rgba(255, 188, 118, 0.08)' : 'rgba(255, 246, 205, 0.065)');
+      sunG.addColorStop(1, 'rgba(255, 246, 205, 0)');
+      cachedSunGrad = { key: sunKey, grad: sunG };
+    }
+    ctx.fillStyle = cachedSunGrad.grad;
     ctx.fillRect(0, 0, w, h);
 
-    const vig = ctx.createRadialGradient(w * 0.5, h * 0.48, Math.min(w, h) * 0.36, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
-    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vig.addColorStop(1, 'rgba(5, 12, 9, 0.3)');
-    ctx.fillStyle = vig;
+    const vigKey = `${w}x${h}`;
+    if (!cachedVigGrad || cachedVigGrad.key !== vigKey) {
+      const vig = ctx.createRadialGradient(w * 0.5, h * 0.48, Math.min(w, h) * 0.36, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+      vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      vig.addColorStop(1, 'rgba(5, 12, 9, 0.3)');
+      cachedVigGrad = { key: vigKey, grad: vig };
+    }
+    ctx.fillStyle = cachedVigGrad.grad;
     ctx.fillRect(0, 0, w, h);
   }
 }
@@ -668,6 +750,7 @@ function drawTileTerrain(
   }
 
   if (tile.terrain === 'water') {
+    ctx.save();
     const edges: Array<[number, number, { sx: number; sy: number }, { sx: number; sy: number }]> = [
       [0, -1, pN, pE],
       [1, 0, pE, pS],
@@ -697,6 +780,7 @@ function drawTileTerrain(
     const wave = Math.sin(timeSec * 2.6 + tile.x * 1.1 + tile.y * 0.7) * 0.5 + 0.5;
     ctx.strokeStyle = `rgba(225, 252, 255, ${0.18 + wave * 0.28})`;
     ctx.lineWidth = Math.max(1, 1.35 * zoom);
+    ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(cx - 10 * zoom, cy - 1 * zoom);
     ctx.quadraticCurveTo(cx, cy - 3.6 * zoom + wave * 2 * zoom, cx + 10 * zoom, cy - 1 * zoom);
@@ -709,6 +793,7 @@ function drawTileTerrain(
       ctx.arc(cx + ((tile.x % 3) - 1) * 5 * zoom, cy - 2 * zoom, 1.7 * zoom, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
   }
 
   if (tile.terrain === 'marsh') {
@@ -738,6 +823,7 @@ function drawTileTerrain(
   }
 
   if (tile.terrain === 'path') {
+    ctx.save();
     const isPathConn = (dx: number, dy: number) => {
       const nb = getTile(state, tile.x + dx, tile.y + dy);
       return Boolean(nb && (nb.terrain === 'path' || nb.prop.startsWith('bridge') || nb.buildingId));
@@ -779,6 +865,7 @@ function drawTileTerrain(
     drawRibbon('rgba(46, 38, 28, 0.55)', Math.max(4.5, 13.8 * zoom));
     drawRibbon('rgba(232, 220, 194, 0.32)', Math.max(3.6, 11.2 * zoom));
     drawRibbon(pathPat ?? biome.path[0], Math.max(3, 9.6 * zoom));
+    ctx.restore();
   }
 
   if (tile.terrain === 'fairway') {
@@ -910,7 +997,7 @@ function drawIsoBridge(
   const cx = tile.x + 0.5;
   const cy = tile.y + 0.5;
   const elev = getInterpolatedElevation(state, cx, cy) + 0.08;
-  const alongX = rot === 2;
+  const alongX = (rot & 1) === 0;
   const len = 0.58;
   const hw = 0.27;
   const x0 = alongX ? cx - len : cx - hw;
@@ -919,16 +1006,27 @@ function drawIsoBridge(
   const y1 = alongX ? cy + hw : cy + len;
 
   const isStone = tile.prop === 'bridge';
+  const isWood = tile.prop === 'bridge_wood';
   const isRope = tile.prop === 'bridge_rope';
   const isCovered = tile.prop === 'bridge_covered';
-  const deckCol = isStone ? '#cfc2a8' : isRope ? '#a47742' : '#b9874f';
-  const sideCol = isStone ? '#8b806e' : '#6b4524';
-  const railCol = isStone ? '#dfd3ba' : '#d8b27b';
+  const isWalk = tile.prop === 'bridge_walk';
+
+  const deckCol = isStone ? '#cfc2a8' : isRope ? '#a47742' : isWalk ? '#d8ba88' : '#b9874f';
+  const sideCol = isStone ? '#8b806e' : isWalk ? '#566066' : '#6b4524';
+  const railCol = isStone ? '#dfd3ba' : isWalk ? '#9aa6ad' : isRope ? '#d8bd84' : '#d8b27b';
 
   const pt = (gx: number, gy: number, gz: number) => gridToScreen(gx, gy, gz, cam, w, h);
   const top = [pt(x0, y0, elev), pt(x1, y0, elev), pt(x1, y1, elev), pt(x0, y1, elev)];
-  const bot = [pt(x0, y0, elev - 0.08), pt(x1, y0, elev - 0.08), pt(x1, y1, elev - 0.08), pt(x0, y1, elev - 0.08)];
+  const bot = [pt(x0, y0, elev - 0.09), pt(x1, y0, elev - 0.09), pt(x1, y1, elev - 0.09), pt(x0, y1, elev - 0.09)];
   const shd = [pt(x0, y0, elev - 0.14), pt(x1, y0, elev - 0.14), pt(x1, y1, elev - 0.14), pt(x0, y1, elev - 0.14)];
+
+  const centerSx = (top[0].sx + top[1].sx + top[2].sx + top[3].sx) * 0.25;
+  const centerSy = (top[0].sy + top[1].sy + top[2].sy + top[3].sy) * 0.25;
+
+  const sideMid0 = alongX ? pt(cx, y0 + 0.03, elev) : pt(x0 + 0.03, cy, elev);
+  const sideMid1 = alongX ? pt(cx, y1 - 0.03, elev) : pt(x1 - 0.03, cy, elev);
+  const farSide = sideMid0.sy <= sideMid1.sy ? 0 : 1;
+  const nearSide = 1 - farSide;
 
   ctx.save();
   ctx.fillStyle = 'rgba(12, 26, 24, 0.24)';
@@ -938,12 +1036,22 @@ function drawIsoBridge(
   ctx.closePath();
   ctx.fill();
 
-  // Extruded isometric side skirts
-  for (const [a, b, shade] of [
-    [1, 2, isStone ? '#6e6454' : '#523318'],
-    [2, 3, sideCol],
+  // Dynamic isometric extruded skirts (draw the 2 screen-front edges regardless of mapRotation)
+  const skirtEdges: Array<[number, number, number]> = [];
+  for (const [a, b] of [
+    [0, 1],
+    [1, 2],
+    [2, 3],
+    [3, 0],
   ] as const) {
-    ctx.fillStyle = shade;
+    const midSy = (top[a].sy + top[b].sy) * 0.5;
+    if (midSy >= centerSy) skirtEdges.push([a, b, midSy]);
+  }
+  skirtEdges.sort((p, q) => p[2] - q[2]);
+  for (const [a, b] of skirtEdges) {
+    const midSx = (top[a].sx + top[b].sx) * 0.5;
+    const isRight = midSx >= centerSx;
+    ctx.fillStyle = isRight ? (isStone ? '#6e6454' : isWalk ? '#414a50' : '#523318') : sideCol;
     ctx.beginPath();
     ctx.moveTo(top[a].sx, top[a].sy);
     ctx.lineTo(top[b].sx, top[b].sy);
@@ -960,42 +1068,38 @@ function drawIsoBridge(
   ctx.closePath();
   ctx.fill();
 
-  const inner = [
-    pt(x0 + 0.035, y0 + 0.035, elev + 0.03),
-    pt(x1 - 0.035, y0 + 0.035, elev + 0.03),
-    pt(x1 - 0.035, y1 - 0.035, elev + 0.03),
-    pt(x0 + 0.035, y1 - 0.035, elev + 0.03),
-  ];
-  ctx.fillStyle = deckCol;
-  ctx.beginPath();
-  ctx.moveTo(inner[0].sx, inner[0].sy);
-  for (let i = 1; i < 4; i++) ctx.lineTo(inner[i].sx, inner[i].sy);
-  ctx.closePath();
-  ctx.fill();
+  const postCol = isStone ? '#5c5243' : isWalk ? '#3e474d' : '#5b3a1e';
+  const railZ = elev + (isStone ? 0.3 : isRope ? 0.42 : isWalk ? 0.32 : 0.35);
 
-  ctx.strokeStyle = isStone ? 'rgba(110, 98, 82, 0.45)' : 'rgba(65, 38, 16, 0.58)';
-  ctx.lineWidth = Math.max(1, 1.25 * zoom);
-  const planks = isRope ? 9 : 7;
-  for (let i = 1; i < planks; i++) {
-    const f = i / planks;
-    const pA = alongX ? pt(x0 + (x1 - x0) * f, y0 + 0.035, elev + 0.04) : pt(x0 + 0.035, y0 + (y1 - y0) * f, elev + 0.04);
-    const pB = alongX ? pt(x0 + (x1 - x0) * f, y1 - 0.035, elev + 0.04) : pt(x1 - 0.035, y0 + (y1 - y0) * f, elev + 0.04);
-    ctx.beginPath();
-    ctx.moveTo(pA.sx, pA.sy);
-    ctx.lineTo(pB.sx, pB.sy);
-    ctx.stroke();
-  }
+  const drawSideRailing = (side: number) => {
+    const sidePx = (f: number) => (alongX ? x0 + (x1 - x0) * f : side ? x1 - 0.03 : x0 + 0.03);
+    const sidePy = (f: number) => (alongX ? (side ? y1 - 0.03 : y0 + 0.03) : y0 + (y1 - y0) * f);
 
-  const postCol = isStone ? '#5c5243' : '#5b3a1e';
-  const railZ = elev + (isStone ? 0.3 : 0.35);
-  for (const f of [0, 0.5, 1]) {
-    for (const side of [0, 1]) {
-      const px = alongX ? x0 + (x1 - x0) * f : side ? x1 - 0.03 : x0 + 0.03;
-      const py = alongX ? (side ? y1 - 0.03 : y0 + 0.03) : y0 + (y1 - y0) * f;
+    if (isCovered) {
+      const wallTopZ = elev + 0.56;
+      const a = alongX ? pt(x0 + 0.04, sidePy(0), elev + 0.03) : pt(sidePx(0), y0 + 0.04, elev + 0.03);
+      const b = alongX ? pt(x1 - 0.04, sidePy(1), elev + 0.03) : pt(sidePx(1), y1 - 0.04, elev + 0.03);
+      const c = alongX ? pt(x1 - 0.04, sidePy(1), wallTopZ) : pt(sidePx(1), y1 - 0.04, wallTopZ);
+      const d = alongX ? pt(x0 + 0.04, sidePy(0), wallTopZ) : pt(sidePx(0), y0 + 0.04, wallTopZ);
+      ctx.fillStyle = side ? '#b3382e' : '#852820';
+      ctx.beginPath();
+      ctx.moveTo(a.sx, a.sy);
+      ctx.lineTo(b.sx, b.sy);
+      ctx.lineTo(c.sx, c.sy);
+      ctx.lineTo(d.sx, d.sy);
+      ctx.closePath();
+      ctx.fill();
+      return;
+    }
+
+    const postFs = isRope ? [0, 1] : [0, 0.5, 1];
+    for (const f of postFs) {
+      const px = sidePx(f);
+      const py = sidePy(f);
       const p0 = pt(px, py, elev);
       const p1 = pt(px, py, railZ);
       ctx.strokeStyle = postCol;
-      ctx.lineWidth = Math.max(1.3, 2.0 * zoom);
+      ctx.lineWidth = Math.max(1.3, (isRope ? 2.4 : isWalk ? 1.7 : 2.0) * zoom);
       ctx.beginPath();
       ctx.moveTo(p0.sx, p0.sy);
       ctx.lineTo(p1.sx, p1.sy);
@@ -1005,18 +1109,68 @@ function drawIsoBridge(
         ctx.beginPath();
         ctx.arc(p1.sx, p1.sy, 1.9 * zoom, 0, Math.PI * 2);
         ctx.fill();
+      } else if (isWalk) {
+        ctx.fillStyle = '#dce4e8';
+        ctx.beginPath();
+        ctx.arc(p1.sx, p1.sy, 1.3 * zoom, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
-  }
 
-  ctx.strokeStyle = railCol;
-  ctx.lineWidth = Math.max(1.1, (isRope ? 1.3 : 1.7) * zoom);
-  for (const side of [0, 1]) {
-    const r0 = alongX ? pt(x0, side ? y1 - 0.03 : y0 + 0.03, railZ) : pt(side ? x1 - 0.03 : x0 + 0.03, y0, railZ);
-    const rMid = alongX
-      ? pt((x0 + x1) * 0.5, side ? y1 - 0.03 : y0 + 0.03, isRope ? railZ - 0.09 : railZ)
-      : pt(side ? x1 - 0.03 : x0 + 0.03, (y0 + y1) * 0.5, isRope ? railZ - 0.09 : railZ);
-    const r1 = alongX ? pt(x1, side ? y1 - 0.03 : y0 + 0.03, railZ) : pt(side ? x1 - 0.03 : x0 + 0.03, y1, railZ);
+    // Cross-bracing on wooden bridge bays
+    if (isWood) {
+      ctx.strokeStyle = '#996d40';
+      ctx.lineWidth = Math.max(0.9, 1.15 * zoom);
+      for (const [fA, fB] of [
+        [0, 0.5],
+        [0.5, 1],
+      ] as const) {
+        const a0 = pt(sidePx(fA), sidePy(fA), elev + 0.06);
+        const a1 = pt(sidePx(fB), sidePy(fB), railZ - 0.03);
+        const b0 = pt(sidePx(fB), sidePy(fB), elev + 0.06);
+        const b1 = pt(sidePx(fA), sidePy(fA), railZ - 0.03);
+        ctx.beginPath();
+        ctx.moveTo(a0.sx, a0.sy);
+        ctx.lineTo(a1.sx, a1.sy);
+        ctx.moveTo(b0.sx, b0.sy);
+        ctx.lineTo(b1.sx, b1.sy);
+        ctx.stroke();
+      }
+    }
+
+    // Vertical suspension droppers + concave cable sag on rope bridge
+    const r0 = pt(sidePx(0), sidePy(0), railZ);
+    const rMid = pt(sidePx(0.5), sidePy(0.5), isRope ? railZ - 0.14 : railZ);
+    const r1 = pt(sidePx(1), sidePy(1), railZ);
+    if (isRope) {
+      ctx.strokeStyle = '#c4a66a';
+      ctx.lineWidth = Math.max(0.8, 1.0 * zoom);
+      for (const f of [0.22, 0.5, 0.78]) {
+        const dip = 4 * f * (1 - f);
+        const topZ = railZ - 0.07 * dip;
+        const deckZ = elev + 0.03 - 0.06 * dip;
+        const dTop = pt(sidePx(f), sidePy(f), topZ);
+        const dBot = pt(sidePx(f), sidePy(f), deckZ);
+        ctx.beginPath();
+        ctx.moveTo(dTop.sx, dTop.sy);
+        ctx.lineTo(dBot.sx, dBot.sy);
+        ctx.stroke();
+      }
+    } else if (isWalk) {
+      ctx.strokeStyle = '#b9c4ca';
+      ctx.lineWidth = Math.max(0.8, 1.0 * zoom);
+      for (const hFrac of [0.42, 0.72]) {
+        const c0 = pt(sidePx(0), sidePy(0), elev + (railZ - elev) * hFrac);
+        const c1 = pt(sidePx(1), sidePy(1), elev + (railZ - elev) * hFrac);
+        ctx.beginPath();
+        ctx.moveTo(c0.sx, c0.sy);
+        ctx.lineTo(c1.sx, c1.sy);
+        ctx.stroke();
+      }
+    }
+
+    ctx.strokeStyle = railCol;
+    ctx.lineWidth = Math.max(1.1, (isRope ? 1.4 : isWalk ? 1.5 : 1.7) * zoom);
     ctx.beginPath();
     ctx.moveTo(r0.sx, r0.sy);
     if (isRope) {
@@ -1025,29 +1179,84 @@ function drawIsoBridge(
       ctx.lineTo(r1.sx, r1.sy);
     }
     ctx.stroke();
-  }
-  if (isCovered) {
-    const wallTopZ = elev + 0.56;
-    const ridgeZ = elev + 0.84;
-    for (const side of [0, 1]) {
-      const a = alongX ? pt(x0 + 0.04, side ? y1 - 0.03 : y0 + 0.03, elev + 0.03) : pt(side ? x1 - 0.03 : x0 + 0.03, y0 + 0.04, elev + 0.03);
-      const b = alongX ? pt(x1 - 0.04, side ? y1 - 0.03 : y0 + 0.03, elev + 0.03) : pt(side ? x1 - 0.03 : x0 + 0.03, y1 - 0.04, elev + 0.03);
-      const c = alongX ? pt(x1 - 0.04, side ? y1 - 0.03 : y0 + 0.03, wallTopZ) : pt(side ? x1 - 0.03 : x0 + 0.03, y1 - 0.04, wallTopZ);
-      const d = alongX ? pt(x0 + 0.04, side ? y1 - 0.03 : y0 + 0.03, wallTopZ) : pt(side ? x1 - 0.03 : x0 + 0.03, y0 + 0.04, wallTopZ);
-      ctx.fillStyle = side ? '#b3382e' : '#852820';
+  };
+
+  // 1. Far side posts/rail/wall (drawn BEHIND deck)
+  drawSideRailing(farSide);
+
+  // 2. Deck surface + planks (for bridge_rope draw concave sagging slats; otherwise flat deck)
+  if (isRope) {
+    const slats = 8;
+    for (let i = 0; i < slats; i++) {
+      const f0 = i / slats + 0.015;
+      const f1 = (i + 1) / slats - 0.015;
+      const fc = (f0 + f1) * 0.5;
+      const zSlat = elev + 0.035 - 0.065 * (4 * fc * (1 - fc));
+      const sPts = alongX
+        ? [
+            pt(x0 + (x1 - x0) * f0, y0 + 0.04, zSlat),
+            pt(x0 + (x1 - x0) * f1, y0 + 0.04, zSlat),
+            pt(x0 + (x1 - x0) * f1, y1 - 0.04, zSlat),
+            pt(x0 + (x1 - x0) * f0, y1 - 0.04, zSlat),
+          ]
+        : [
+            pt(x0 + 0.04, y0 + (y1 - y0) * f0, zSlat),
+            pt(x1 - 0.04, y0 + (y1 - y0) * f0, zSlat),
+            pt(x1 - 0.04, y0 + (y1 - y0) * f1, zSlat),
+            pt(x0 + 0.04, y0 + (y1 - y0) * f1, zSlat),
+          ];
+      ctx.fillStyle = i % 2 === 0 ? '#b2824a' : '#9c6e3b';
       ctx.beginPath();
-      ctx.moveTo(a.sx, a.sy);
-      ctx.lineTo(b.sx, b.sy);
-      ctx.lineTo(c.sx, c.sy);
-      ctx.lineTo(d.sx, d.sy);
+      ctx.moveTo(sPts[0].sx, sPts[0].sy);
+      for (let k = 1; k < 4; k++) ctx.lineTo(sPts[k].sx, sPts[k].sy);
       ctx.closePath();
       ctx.fill();
     }
+  } else {
+    const inner = [
+      pt(x0 + 0.035, y0 + 0.035, elev + 0.03),
+      pt(x1 - 0.035, y0 + 0.035, elev + 0.03),
+      pt(x1 - 0.035, y1 - 0.035, elev + 0.03),
+      pt(x0 + 0.035, y1 - 0.035, elev + 0.03),
+    ];
+    ctx.fillStyle = deckCol;
+    ctx.beginPath();
+    ctx.moveTo(inner[0].sx, inner[0].sy);
+    for (let i = 1; i < 4; i++) ctx.lineTo(inner[i].sx, inner[i].sy);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = isStone ? 'rgba(110, 98, 82, 0.45)' : isWalk ? 'rgba(120, 96, 60, 0.35)' : 'rgba(65, 38, 16, 0.58)';
+    ctx.lineWidth = Math.max(1, 1.25 * zoom);
+    const planks = isWalk ? 9 : 7;
+    for (let i = 1; i < planks; i++) {
+      const f = i / planks;
+      const pA = alongX ? pt(x0 + (x1 - x0) * f, y0 + 0.035, elev + 0.04) : pt(x0 + 0.035, y0 + (y1 - y0) * f, elev + 0.04);
+      const pB = alongX ? pt(x0 + (x1 - x0) * f, y1 - 0.035, elev + 0.04) : pt(x1 - 0.035, y0 + (y1 - y0) * f, elev + 0.04);
+      ctx.beginPath();
+      ctx.moveTo(pA.sx, pA.sy);
+      ctx.lineTo(pB.sx, pB.sy);
+      ctx.stroke();
+    }
+  }
+
+  // 3. Near side posts/rail/wall (drawn IN FRONT OF deck)
+  drawSideRailing(nearSide);
+
+  // 4. Covered bridge roof slopes sorted far-to-near
+  if (isCovered) {
+    const wallTopZ = elev + 0.56;
+    const ridgeZ = elev + 0.84;
     const rRidge0 = alongX ? pt(x0, cy, ridgeZ) : pt(cx, y0, ridgeZ);
     const rRidge1 = alongX ? pt(x1, cy, ridgeZ) : pt(cx, y1, ridgeZ);
-    for (const [side, col] of [[0, '#544339'], [1, '#6b564a']] as const) {
-      const e0 = alongX ? pt(x0, side ? y1 + 0.03 : y0 - 0.03, wallTopZ - 0.03) : pt(side ? x1 + 0.03 : x0 - 0.03, y0, wallTopZ - 0.03);
-      const e1 = alongX ? pt(x1, side ? y1 + 0.03 : y0 - 0.03, wallTopZ - 0.03) : pt(side ? x1 + 0.03 : x0 - 0.03, y1, wallTopZ - 0.03);
+    for (const side of [farSide, nearSide]) {
+      const col = side === farSide ? '#544339' : '#6b564a';
+      const e0 = alongX
+        ? pt(x0, side ? y1 + 0.03 : y0 - 0.03, wallTopZ - 0.03)
+        : pt(side ? x1 + 0.03 : x0 - 0.03, y0, wallTopZ - 0.03);
+      const e1 = alongX
+        ? pt(x1, side ? y1 + 0.03 : y0 - 0.03, wallTopZ - 0.03)
+        : pt(side ? x1 + 0.03 : x0 - 0.03, y1, wallTopZ - 0.03);
       ctx.fillStyle = col;
       ctx.beginPath();
       ctx.moveTo(e0.sx, e0.sy);
@@ -1057,6 +1266,12 @@ function drawIsoBridge(
       ctx.closePath();
       ctx.fill();
     }
+    ctx.strokeStyle = '#d6c1a3';
+    ctx.lineWidth = Math.max(1, 1.4 * zoom);
+    ctx.beginPath();
+    ctx.moveTo(rRidge0.sx, rRidge0.sy);
+    ctx.lineTo(rRidge1.sx, rRidge1.sy);
+    ctx.stroke();
   }
   ctx.restore();
 }
@@ -1161,37 +1376,41 @@ function drawProp(
 
   if (prop === 'windmill') {
     const hubY = sy + 1.5 * zoom - 96 * scale;
+    const bladeLen = 48 * scale;
+    const sailW = 11.5 * scale;
+    const sailH = 34 * scale;
+    const sailTop = -46 * scale;
     ctx.save();
     ctx.translate(sx, hubY);
     ctx.rotate(timeSec * 1.1);
     for (let i = 0; i < 4; i++) {
       ctx.rotate(Math.PI / 2);
       ctx.strokeStyle = '#5c3c24';
-      ctx.lineWidth = 2.4 * zoom;
+      ctx.lineWidth = Math.max(1, 3.8 * scale);
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.lineTo(0, -30 * zoom);
+      ctx.lineTo(0, -bladeLen);
       ctx.stroke();
       ctx.fillStyle = 'rgba(250, 244, 226, 0.92)';
-      ctx.fillRect(1 * zoom, -29 * zoom, 7.2 * zoom, 21 * zoom);
+      ctx.fillRect(1.6 * scale, sailTop, sailW, sailH);
       ctx.strokeStyle = '#8b6a46';
-      ctx.lineWidth = 0.85 * zoom;
-      ctx.strokeRect(1 * zoom, -29 * zoom, 7.2 * zoom, 21 * zoom);
+      ctx.lineWidth = Math.max(0.7, 1.4 * scale);
+      ctx.strokeRect(1.6 * scale, sailTop, sailW, sailH);
       for (let r = 1; r <= 3; r++) {
-        const ry = (-29 + r * 5.25) * zoom;
+        const ry = sailTop + r * (sailH * 0.25);
         ctx.beginPath();
-        ctx.moveTo(1 * zoom, ry);
-        ctx.lineTo(8.2 * zoom, ry);
+        ctx.moveTo(1.6 * scale, ry);
+        ctx.lineTo(1.6 * scale + sailW, ry);
         ctx.stroke();
       }
     }
     ctx.fillStyle = '#4a2f1b';
     ctx.beginPath();
-    ctx.arc(0, 0, 3.1 * zoom, 0, Math.PI * 2);
+    ctx.arc(0, 0, 5.2 * scale, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#e6c253';
     ctx.beginPath();
-    ctx.arc(0, 0, 1.5 * zoom, 0, Math.PI * 2);
+    ctx.arc(0, 0, 2.5 * scale, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   } else if (prop === 'lighthouse') {
@@ -1268,8 +1487,8 @@ function drawBuilding(
   ctx.restore();
 
   if (b.type === 'casino') {
-    const wheelY = sy - 118 * scale;
-    drawCasinoRouletteWheel(ctx, sx, wheelY, 22 * scale, timeSec * 0.75);
+    const wheelY = sy - 102 * scale;
+    drawCasinoRouletteWheel(ctx, sx, wheelY, 18 * scale, timeSec * 0.75);
   }
 
   if (mode === 'modern' && zoom >= 0.72) {
@@ -1282,13 +1501,13 @@ function drawBuilding(
       pool_spa: 78,
       helipad: 68,
       driving_range: 78,
-      cart_garage: 86,
+      cart_garage: 94,
       country_home: 92,
       proshop: 102,
-      castle: 108,
+      castle: 118,
       marina: 118,
       clubhouse: 146,
-      casino: 152,
+      casino: 128,
       hotel: 158,
     };
     const topPx = (roofHeights[b.type] + (lv >= 2 ? 26 : 0)) * scale;
@@ -2483,11 +2702,11 @@ function drawGolfer(
   showBubbles: boolean
 ): void {
   const hole = state.holes[g.currentHoleIndex];
-  const distToTee = hole ? Math.hypot(hole.teeX - g.x, hole.teeY - g.y) : 99;
+  const distToTee = hole ? Math.hypot(hole.teeX + 0.5 - g.x, hole.teeY + 0.5 - g.y) : 99;
   const isQueuedAtTee =
     g.state === 'walking_to_tee' &&
-    g.stateTimer > 0.12 &&
-    (!g.waypoints || g.waypoints.length === 0 || distToTee < 0.9);
+    (Boolean(g.queuedAtTee) ||
+      (g.stateTimer > 0.12 && (!g.waypoints || g.waypoints.length === 0 || distToTee < 0.9)));
   const isSeated = g.state === 'resting' && g.stateTimer > 0;
   const isWalking =
     g.state === 'walking_to_ball' ||
@@ -2564,18 +2783,6 @@ function drawGolfer(
 
     ctx.translate(0, -bounce);
 
-    // Front & rear bumpers and fender flares
-    ctx.fillStyle = '#242a27';
-    ctx.beginPath();
-    ctx.roundRect(-14.2 * zoom, -5.2 * zoom, 2.2 * zoom, 2.4 * zoom, 0.8 * zoom);
-    ctx.roundRect(12.2 * zoom, -5.2 * zoom, 2.2 * zoom, 2.4 * zoom, 0.8 * zoom);
-    ctx.fill();
-    ctx.fillStyle = '#303834';
-    ctx.beginPath();
-    ctx.arc(-8.8 * zoom, -3.1 * zoom, 4.1 * zoom, Math.PI * 1.05, Math.PI * 1.95);
-    ctx.arc(8.2 * zoom, -3.1 * zoom, 4.1 * zoom, Math.PI * 1.05, Math.PI * 1.95);
-    ctx.fill();
-
     // Two-tone contoured cream/ivory cart body
     const bodyG = ctx.createLinearGradient(0, -12.2 * zoom, 0, -2.8 * zoom);
     bodyG.addColorStop(0, '#fcfaf2');
@@ -2588,6 +2795,22 @@ function drawGolfer(
       2 * zoom,
       2 * zoom,
     ]);
+    ctx.fill();
+
+    // Front & rear bumpers and separate wheel-arch fender flares
+    ctx.fillStyle = '#242a27';
+    ctx.beginPath();
+    ctx.roundRect(-14.2 * zoom, -5.2 * zoom, 2.2 * zoom, 2.4 * zoom, 0.8 * zoom);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.roundRect(12.2 * zoom, -5.2 * zoom, 2.2 * zoom, 2.4 * zoom, 0.8 * zoom);
+    ctx.fill();
+    ctx.fillStyle = '#303834';
+    ctx.beginPath();
+    ctx.arc(-8.8 * zoom, -3.1 * zoom, 4.1 * zoom, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(8.2 * zoom, -3.1 * zoom, 4.1 * zoom, Math.PI * 1.05, Math.PI * 1.95);
     ctx.fill();
 
     // Forest-green pinstripe & gold trim
@@ -2837,30 +3060,37 @@ function drawGolfer(
         twoHandGrip: true,
         clubMode: 'grip',
         clubAng: 0.92 + waggle * 0.14,
-        bagMode: 'ground_stand',
+        bagMode: bagModeBase,
         sway: waggle * 0.2,
       };
     } else if (g.state === 'swinging') {
       const p = clamp01(1 - g.stateTimer / 0.45);
       const isPutt = clubType === 'putter';
-      const topAng = isPutt ? 1.75 : 3.65;
-      const impAng = isPutt ? 0.55 : 0.65;
-      const finAng = isPutt ? 0.25 : -1.45;
+      const topAng = isPutt ? 1.55 : 3.65;
+      const impAng = isPutt ? 0.65 : 0.65;
+      const finAng = isPutt ? 0.28 : -1.45;
       let clubAng = 0.95;
       let torsoTwist = 0;
       let backToeLift = 0;
-      let headPitch = 0.24;
+      let headPitch = isPutt ? 0.28 : 0.24;
+      let torsoLean = isPutt ? 0.16 : 0.12;
+      let frontElbowBend = 0.18;
       let swingBlur: GolferPose['swingBlur'];
+
+      const impArm = clamp01((impAng - 0.3) / 3.4) * 1.65 + 0.75;
+      let frontArmAng = impArm;
 
       if (p < 0.48) {
         const t = smoothstep(p / 0.48);
         clubAng = lerpNum(0.95, topAng, t);
-        torsoTwist = lerpNum(0, -0.7, t);
-        backToeLift = t * 0.14;
+        torsoTwist = lerpNum(0, isPutt ? -0.18 : -0.7, t);
+        backToeLift = isPutt ? 0 : t * 0.14;
+        frontArmAng = clamp01((clubAng - 0.3) / 3.4) * 1.65 + (clubAng < 0 ? clubAng * 0.85 : 0.75);
       } else if (p < 0.66) {
         const t = smoothstep((p - 0.48) / 0.18);
         clubAng = lerpNum(topAng, impAng, t);
-        torsoTwist = lerpNum(-0.7, 0.45, t);
+        torsoTwist = lerpNum(isPutt ? -0.18 : -0.7, isPutt ? 0.12 : 0.45, t);
+        frontArmAng = clamp01((clubAng - 0.3) / 3.4) * 1.65 + (clubAng < 0 ? clubAng * 0.85 : 0.75);
         if (!isPutt) {
           swingBlur = {
             radius: 15 * zoom,
@@ -2872,9 +3102,12 @@ function drawGolfer(
       } else {
         const t = smoothstep((p - 0.66) / 0.34);
         clubAng = lerpNum(impAng, finAng, t);
-        torsoTwist = lerpNum(0.45, 0.85, t);
-        backToeLift = 0.75 * t;
-        headPitch = lerpNum(0.2, -0.35, t);
+        torsoTwist = lerpNum(isPutt ? 0.12 : 0.45, isPutt ? 0.22 : 0.85, t);
+        torsoLean = lerpNum(torsoLean, isPutt ? 0.14 : 0.02, t);
+        backToeLift = isPutt ? 0 : 0.75 * t;
+        headPitch = lerpNum(isPutt ? 0.28 : 0.2, isPutt ? 0.1 : -0.35, t);
+        frontArmAng = lerpNum(impArm, isPutt ? 0.44 : -1.1, t);
+        frontElbowBend = lerpNum(0.18, isPutt ? 0.22 : 0.45, t);
         if (!isPutt && t < 0.3) {
           swingBlur = {
             radius: 15 * zoom,
@@ -2885,10 +3118,9 @@ function drawGolfer(
         }
       }
 
-      const armAng = clamp01((clubAng - 0.3) / 3.4) * 1.65 + (clubAng < 0 ? clubAng * 0.85 : 0.75);
       pose = {
         ...pose,
-        torsoLean: 0.12 - (p >= 0.66 ? 0.1 : 0),
+        torsoLean,
         torsoTwist,
         headPitch,
         backFootX: -2.4,
@@ -2896,36 +3128,37 @@ function drawGolfer(
         backToeLift,
         frontFootX: 2.5,
         frontKneeX: 2.6,
-        frontArmAng: p >= 0.66 ? lerpNum(0.85, -1.1, smoothstep((p - 0.66) / 0.34)) : armAng,
-        frontElbowBend: p >= 0.66 ? 0.45 : 0.18,
+        frontArmAng,
+        frontElbowBend,
         twoHandGrip: true,
         clubMode: 'grip',
         clubAng,
-        bagMode: 'ground_stand',
+        bagMode: bagModeBase,
         sway: torsoTwist * 0.4,
         swingBlur,
       };
     } else if (g.state === 'watching_ball') {
-      const wProg = clamp01(1 - g.stateTimer / 3.2);
-      const relax = smoothstep(clamp01((wProg - 0.15) / 0.25));
+      const isPutt = clubType === 'putter';
+      const elapsedWatch = Math.max(0, (g.stateTimer > 3.5 ? 7.5 : 3.2) - g.stateTimer);
+      const relax = smoothstep(clamp01((elapsedWatch - 0.55) / 0.7));
       const sway = Math.sin(g.animPhase * 2.2) * 0.2;
       pose = {
         ...pose,
-        torsoLean: lerpNum(-0.04, 0.02, relax),
-        torsoTwist: lerpNum(0.85, 0.15, relax),
-        headPitch: -0.3,
-        headTurn: 0.55,
+        torsoLean: lerpNum(isPutt ? 0.14 : -0.02, 0.02, relax),
+        torsoTwist: lerpNum(isPutt ? 0.22 : 0.85, 0.15, relax),
+        headPitch: lerpNum(isPutt ? 0.1 : -0.3, -0.22, relax),
+        headTurn: lerpNum(0.25, 0.55, relax),
         backFootX: -2.2,
-        backToeLift: lerpNum(0.75, 0.05, relax),
+        backToeLift: lerpNum(isPutt ? 0 : 0.75, 0.05, relax),
         frontFootX: 2.4,
-        frontArmAng: lerpNum(-1.05, -1.75, relax),
-        frontElbowBend: lerpNum(0.45, 1.65, relax),
-        backArmAng: lerpNum(-0.85, 1.38, relax),
+        frontArmAng: lerpNum(isPutt ? 0.44 : -1.1, -1.75, relax),
+        frontElbowBend: lerpNum(isPutt ? 0.22 : 0.45, 1.4, relax),
+        backArmAng: lerpNum(isPutt ? 0.65 : -0.85, 1.38, relax),
         backElbowBend: 0.24,
         twoHandGrip: relax < 0.35,
         clubMode: relax < 0.35 ? 'grip' : 'carry_trail',
-        clubAng: lerpNum(-1.42, 1.26, relax),
-        bagMode: 'ground_stand',
+        clubAng: lerpNum(isPutt ? 0.28 : -1.45, 1.26, relax),
+        bagMode: bagModeBase,
         sway,
       };
     } else if (g.state === 'celebrating') {
@@ -2945,7 +3178,7 @@ function drawGolfer(
           twoHandGrip: false,
           clubMode: 'raise_celebrate',
           clubAng: -1.35 + sway * 0.12,
-          bagMode: 'ground_stand',
+          bagMode: bagModeBase,
           sway,
           celebrateSparkles: 0.85,
         };
@@ -2963,7 +3196,7 @@ function drawGolfer(
           twoHandGrip: false,
           clubMode: 'carry_trail',
           clubAng: 1.45,
-          bagMode: 'ground_stand',
+          bagMode: bagModeBase,
           sway: shake * 0.3,
         };
       }
@@ -2989,7 +3222,7 @@ function drawGolfer(
         backElbowBend: 0.45,
         twoHandGrip: false,
         clubMode: 'in_bag',
-        bagMode: 'ground_stand',
+        bagMode: bagModeBase,
         sway: breath * 0.15,
       };
     }
@@ -2999,12 +3232,6 @@ function drawGolfer(
     ctx.scale(dir, 1);
 
     drawGolferCharacter(ctx, spec, pose, zoom);
-
-    if (mode === 'original') {
-      ctx.strokeStyle = 'rgba(0,0,0,0.45)';
-      ctx.lineWidth = 0.85;
-      ctx.strokeRect(-4.3 * zoom, pose.bodyY - 18.2 * zoom, 8.6 * zoom, 18.2 * zoom);
-    }
 
     ctx.restore();
   }
@@ -3079,7 +3306,8 @@ function drawStaff(
   const showMid = zoom >= 0.68;
   const showFine = zoom >= 1.05;
   const tod = state.economy.timeOfDay;
-  const wheelAng = (s.animPhase || 0) * 13;
+  const wheelPhase = s.wheelPhase ?? 0;
+  const wheelAng = wheelPhase * 13;
 
   ctx.save();
   ctx.translate(sx, sy);
@@ -3243,7 +3471,7 @@ function drawStaff(
     }
     ctx.strokeStyle = '#cfd8de';
     ctx.lineWidth = Math.max(0.8, 1.0 * zoom);
-    const reelAng = (s.animPhase || 0) * 22;
+    const reelAng = wheelPhase * 22;
     ctx.beginPath();
     for (let i = 0; i < 4; i++) {
       const a = reelAng + (i * Math.PI) / 2;
@@ -3358,7 +3586,7 @@ function drawStaff(
       ctx.globalAlpha = 1;
     }
 
-    drawVehicleLights(ctx, 11.8 * zoom, -6.4 * zoom, -11.5 * zoom, -6.8 * zoom, zoom, tod, 15);
+    drawVehicleLights(ctx, 8.1 * zoom, -6.8 * zoom, -11.5 * zoom, -6.8 * zoom, zoom, tod, 15);
   } else if (s.role === 'caddy') {
     const gy = -bob;
     const bagSway = moving ? Math.sin(phase) * 0.7 : Math.sin(phase * 0.4) * 0.15;
@@ -3746,7 +3974,7 @@ function drawPlayModeOverlay(
     pmPhaseStartSec = timeSec;
   }
   const phaseAge = Math.max(0, timeSec - pmPhaseStartSec);
-  const club = CLUBS[pm.selectedClubIndex];
+  const club = CLUBS[pm.selectedClubIndex] ?? CLUBS[0];
   const ballE = getInterpolatedElevation(state, pm.ballX, pm.ballY);
   const aimE = getInterpolatedElevation(state, pm.aimX, pm.aimY);
   const bPos = gridToScreen(pm.ballX, pm.ballY, ballE, cam, w, h);
@@ -3855,23 +4083,31 @@ function drawPlayModeOverlay(
       };
     } else if (pm.phase === 'ball_in_motion') {
       const lp = clamp01((pm.lockedPower - 0.3) / 0.8);
-      const topAng = isPutt ? 1.7 : lerpNum(2.4, 3.55, lp);
-      const finAng = isPutt ? 0.25 : -1.55;
+      const topAng = isPutt ? 1.55 : lerpNum(2.4, 3.55, lp);
+      const finAng = isPutt ? 0.28 : -1.55;
       const isPerfect = Math.abs(pm.lockedAccuracy) < 0.14;
+      const endTwist = isPutt ? 0.22 : 0.85;
+      const endLean = isPutt ? 0.14 : -0.02;
+      const endHeadPitch = isPutt ? 0.1 : -0.32;
+      const endToeLift = isPutt ? 0 : 0.85;
+      const endFrontArm = isPutt ? 0.44 : -1.15;
+      const endBackArm = isPutt ? 0.68 : -0.9;
+      const endElbow = isPutt ? 0.22 : 0.48;
 
       if (phaseAge < 0.16) {
         const t = smoothstep(phaseAge / 0.16);
         const clubAng = lerpNum(topAng, finAng, t);
-        const torsoTwist = lerpNum(-0.7, 0.85, t);
+        const torsoTwist = lerpNum(isPutt ? -0.18 : -0.7, endTwist, t);
         heroPose = {
           ...heroPose,
-          torsoLean: lerpNum(0.13, -0.02, t),
+          torsoLean: lerpNum(0.13, endLean, t),
           torsoTwist,
-          headPitch: lerpNum(0.24, -0.32, t),
-          backKneeX: lerpNum(-1.7, -0.8, t),
-          backToeLift: 0.85 * t,
-          frontArmAng: lerpNum(1.75, -1.15, t),
-          frontElbowBend: lerpNum(0.18, 0.48, t),
+          headPitch: lerpNum(0.24, endHeadPitch, t),
+          backKneeX: isPutt ? -1.7 : lerpNum(-1.7, -0.8, t),
+          backToeLift: endToeLift * t,
+          frontArmAng: lerpNum(isPutt ? 1.05 : 1.75, endFrontArm, t),
+          backArmAng: lerpNum(1.48, endBackArm, t),
+          frontElbowBend: lerpNum(0.18, endElbow, t),
           clubAng,
           sway: torsoTwist * 0.4,
           swingBlur: isPutt
@@ -3887,16 +4123,17 @@ function drawPlayModeOverlay(
       } else if (phaseAge < 0.95) {
         heroPose = {
           ...heroPose,
-          torsoLean: -0.02,
-          torsoTwist: 0.85,
-          headPitch: -0.32,
+          torsoLean: endLean,
+          torsoTwist: endTwist,
+          headPitch: endHeadPitch,
           headTurn: 0.35,
-          backKneeX: -0.8,
-          backToeLift: 0.85,
-          frontArmAng: -1.15,
-          frontElbowBend: 0.48,
+          backKneeX: isPutt ? -1.7 : -0.8,
+          backToeLift: endToeLift,
+          frontArmAng: endFrontArm,
+          backArmAng: endBackArm,
+          frontElbowBend: endElbow,
           clubAng: finAng,
-          sway: 0.28,
+          sway: isPutt ? 0.1 : 0.28,
           swingBlur:
             !isPutt && phaseAge < 0.24
               ? {
@@ -3912,15 +4149,15 @@ function drawPlayModeOverlay(
         const rt = smoothstep((phaseAge - 0.95) / 0.45);
         heroPose = {
           ...heroPose,
-          torsoLean: lerpNum(-0.02, 0.02, rt),
-          torsoTwist: lerpNum(0.85, 0.16, rt),
-          headPitch: -0.32,
+          torsoLean: lerpNum(endLean, 0.02, rt),
+          torsoTwist: lerpNum(endTwist, 0.16, rt),
+          headPitch: lerpNum(endHeadPitch, -0.24, rt),
           headTurn: lerpNum(0.35, 0.62, rt),
-          backKneeX: lerpNum(-0.8, -1.3, rt),
-          backToeLift: lerpNum(0.85, 0.06, rt),
-          frontArmAng: lerpNum(-1.15, -1.78, rt),
-          frontElbowBend: lerpNum(0.48, 1.65, rt),
-          backArmAng: lerpNum(-0.9, 1.4, rt),
+          backKneeX: isPutt ? lerpNum(-1.7, -1.3, rt) : lerpNum(-0.8, -1.3, rt),
+          backToeLift: lerpNum(endToeLift, 0.06, rt),
+          frontArmAng: lerpNum(endFrontArm, -1.78, rt),
+          frontElbowBend: lerpNum(endElbow, 1.4, rt),
+          backArmAng: lerpNum(endBackArm, 1.4, rt),
           backElbowBend: 0.22,
           twoHandGrip: rt < 0.4,
           clubMode: rt < 0.4 ? 'grip' : 'carry_trail',
@@ -4406,14 +4643,15 @@ function drawHoverCursor(
       ok ? '#6ce89c' : '#ff6b6b',
       ok ? 'rgba(92, 232, 134, 0.3)' : 'rgba(235, 72, 72, 0.42)'
     );
+    const baseTile = getTile(state, hoverTile.x, hoverTile.y)!;
     if (prop.startsWith('bridge')) {
-      const baseTile = getTile(state, hoverTile.x, hoverTile.y)!;
+      const bRot = state.buildingRotation & 1 ? 1 : 2;
       ctx.save();
       ctx.globalAlpha = ok ? 0.8 : 0.44;
       drawIsoBridge(
         ctx,
         state,
-        { ...baseTile, prop, rot: state.buildingRotation & 3, variant: state.buildingRotation & 3 },
+        { ...baseTile, prop, rot: bRot, variant: bRot },
         cam,
         w,
         h,
@@ -4423,17 +4661,43 @@ function drawHoverCursor(
       ctx.restore();
       return;
     }
-    const elev = getInterpolatedElevation(state, hoverTile.x + 0.5, hoverTile.y + 0.5);
-    const pos = gridToScreen(hoverTile.x + 0.5, hoverTile.y + 0.5, elev, cam, w, h);
+    const mapRot = (((state.settings?.mapRotation || 0) % 4) + 4) % 4;
     const pinfo = PROP_INFO[prop];
-    const rot = (state.buildingRotation + (state.settings?.mapRotation || 0)) & 3;
-    const sp = proceduralSprites.getModernPropSprite(prop, rot);
+    const propRot = state.buildingRotation & 3;
+    const onPath = baseTile.terrain === 'path' && !prop.startsWith('bridge');
     const scale = (pinfo.isLandmark ? 0.56 : 0.48) * cam.zoom;
-    const dw = sp.width * scale;
-    const dh = sp.height * scale;
     ctx.save();
     ctx.globalAlpha = ok ? 0.78 : 0.4;
-    ctx.drawImage(sp, pos.sx - dw / 2, pos.sy + 1.5 * cam.zoom - PROP_ANCHOR_Y * scale, dw, dh);
+    if (onPath && prop === 'bench') {
+      const side = getPathSideAxis(state, hoverTile.x, hoverTile.y, propRot);
+      for (const sgn of [-1, 1] as const) {
+        const benchVar = getInwardBenchVariant(side.sx, side.sy, sgn, mapRot);
+        const wx = hoverTile.x + 0.5 + side.sx * 0.37 * sgn;
+        const wy = hoverTile.y + 0.5 + side.sy * 0.37 * sgn;
+        const pos = gridToScreen(wx, wy, getInterpolatedElevation(state, wx, wy), cam, w, h);
+        const sp = proceduralSprites.getModernPropSprite(prop, benchVar);
+        ctx.drawImage(sp, pos.sx - (sp.width * scale) / 2, pos.sy + 1.5 * cam.zoom - PROP_ANCHOR_Y * scale, sp.width * scale, sp.height * scale);
+      }
+    } else if (
+      onPath &&
+      (pinfo.isTree || prop === 'lantern' || prop === 'shrub' || prop === 'yardage_marker')
+    ) {
+      const side = getPathSideAxis(state, hoverTile.x, hoverTile.y, propRot);
+      const sideSign = ((hoverTile.x * 7 + hoverTile.y * 13 + propRot) & 1) === 0 ? 1 : -1;
+      const mag = pinfo.isTree ? 0.42 : 0.36;
+      const wx = hoverTile.x + 0.5 + side.sx * mag * sideSign;
+      const wy = hoverTile.y + 0.5 + side.sy * mag * sideSign;
+      const pos = gridToScreen(wx, wy, getInterpolatedElevation(state, wx, wy), cam, w, h);
+      const sp = proceduralSprites.getModernPropSprite(prop, (propRot + mapRot) & 3);
+      ctx.drawImage(sp, pos.sx - (sp.width * scale) / 2, pos.sy + 1.5 * cam.zoom - PROP_ANCHOR_Y * scale, sp.width * scale, sp.height * scale);
+    } else {
+      const elev = getInterpolatedElevation(state, hoverTile.x + 0.5, hoverTile.y + 0.5);
+      const pos = gridToScreen(hoverTile.x + 0.5, hoverTile.y + 0.5, elev, cam, w, h);
+      const sp = proceduralSprites.getModernPropSprite(prop, (propRot + mapRot) & 3);
+      const dw = sp.width * scale;
+      const dh = sp.height * scale;
+      ctx.drawImage(sp, pos.sx - dw / 2, pos.sy + 1.5 * cam.zoom - PROP_ANCHOR_Y * scale, dw, dh);
+    }
     ctx.restore();
     return;
   }
@@ -4449,6 +4713,9 @@ function drawHoverCursor(
   }
 }
 
+let cachedMinimapTerrainCanvas: HTMLCanvasElement | null = null;
+let cachedMinimapTerrainKey = '';
+
 export function renderMinimapCanvas(
   canvas: HTMLCanvasElement,
   state: GameState,
@@ -4463,30 +4730,56 @@ export function renderMinimapCanvas(
   const cw = w / state.mapWidth;
   const ch = h / state.mapHeight;
   const biome = BIOMES[state.theme];
+  const mapRot = (((state.settings.mapRotation || 0) % 4) + 4) % 4;
   ctx.clearRect(0, 0, w, h);
 
-  const mapRot = (state.settings.mapRotation || 0) % 4;
+  const terrainKey = `${w}x${h}:${state.__rev ?? 0}:${state.theme}:${mapRot}`;
+  if (!cachedMinimapTerrainCanvas || cachedMinimapTerrainKey !== terrainKey) {
+    if (!cachedMinimapTerrainCanvas && typeof document !== 'undefined') {
+      cachedMinimapTerrainCanvas = document.createElement('canvas');
+    }
+    if (cachedMinimapTerrainCanvas) {
+      cachedMinimapTerrainCanvas.width = w;
+      cachedMinimapTerrainCanvas.height = h;
+      const tctx = cachedMinimapTerrainCanvas.getContext('2d');
+      if (tctx) {
+        tctx.clearRect(0, 0, w, h);
+        tctx.save();
+        if (mapRot) {
+          tctx.translate(w / 2, h / 2);
+          tctx.rotate((mapRot * Math.PI) / 2);
+          tctx.translate(-w / 2, -h / 2);
+        }
+        for (let y = 0; y < state.mapHeight; y++) {
+          for (let x = 0; x < state.mapWidth; x++) {
+            const t = state.tiles[y * state.mapWidth + x];
+            tctx.fillStyle = t.buildingId ? '#f0cf6b' : biome[t.terrain][0];
+            tctx.fillRect(x * cw, y * ch, cw + 0.5, ch + 0.5);
+            if (t.elevation > 1 && t.terrain !== 'water') {
+              tctx.fillStyle = `rgba(255, 255, 225, ${Math.min(0.24, (t.elevation - 1) * 0.05)})`;
+              tctx.fillRect(x * cw, y * ch, cw + 0.5, ch + 0.5);
+            }
+            if (!t.owned) {
+              tctx.fillStyle = 'rgba(0,0,0,0.44)';
+              tctx.fillRect(x * cw, y * ch, cw + 0.5, ch + 0.5);
+            }
+          }
+        }
+        tctx.restore();
+        cachedMinimapTerrainKey = terrainKey;
+      }
+    }
+  }
+
+  if (cachedMinimapTerrainCanvas && cachedMinimapTerrainKey === terrainKey) {
+    ctx.drawImage(cachedMinimapTerrainCanvas, 0, 0);
+  }
+
   if (mapRot) {
     ctx.save();
     ctx.translate(w / 2, h / 2);
     ctx.rotate((mapRot * Math.PI) / 2);
     ctx.translate(-w / 2, -h / 2);
-  }
-
-  for (let y = 0; y < state.mapHeight; y++) {
-    for (let x = 0; x < state.mapWidth; x++) {
-      const t = state.tiles[y * state.mapWidth + x];
-      ctx.fillStyle = t.buildingId ? '#f0cf6b' : biome[t.terrain][0];
-      ctx.fillRect(x * cw, y * ch, cw + 0.5, ch + 0.5);
-      if (t.elevation > 1 && t.terrain !== 'water') {
-        ctx.fillStyle = `rgba(255, 255, 225, ${Math.min(0.24, (t.elevation - 1) * 0.05)})`;
-        ctx.fillRect(x * cw, y * ch, cw + 0.5, ch + 0.5);
-      }
-      if (!t.owned) {
-        ctx.fillStyle = 'rgba(0,0,0,0.44)';
-        ctx.fillRect(x * cw, y * ch, cw + 0.5, ch + 0.5);
-      }
-    }
   }
 
   ctx.lineWidth = 1.1;

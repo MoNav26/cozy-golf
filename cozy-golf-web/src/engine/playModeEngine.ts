@@ -1,6 +1,7 @@
 import { CLUBS, GOLFER_ROSTER, TOURNAMENTS, YARDS_PER_TILE } from '../data/catalog';
 import type { GameState, PlayerSkillKey, ShotShape, TournamentDef } from '../types';
 import { audioEngine } from './audioEngine';
+import { clearHistory } from './historyEngine';
 import { addNews, getTile } from './mapEngine';
 import { findNearestDryTile, launchBall, pickBestClub, scaleSkillWithSoftCap } from './simulationEngine';
 import { vfxEngine } from './vfxEngine';
@@ -24,7 +25,12 @@ export function getPlayerEffectiveLie(state: GameState, rawLie: number): number 
   return 1 - (1 - rawLie) * Math.max(0.25, 1 - scaleSkillWithSoftCap(state.playerProfile.skills.recovery) * 0.055);
 }
 
-export function awardPlayerXp(state: GameState, xpGain: number, bonusSkillPts = 0): { leveledUp: boolean } {
+export function awardPlayerXp(
+  state: GameState,
+  xpGain: number,
+  bonusSkillPts = 0,
+  silent = false
+): { leveledUp: boolean } {
   const prof = state.playerProfile;
   prof.xp += xpGain;
   prof.skillPoints += bonusSkillPts;
@@ -36,7 +42,7 @@ export function awardPlayerXp(state: GameState, xpGain: number, bonusSkillPts = 
     leveledUp = true;
     addNews(state, `⭐ ${prof.name} reached Level ${prof.level}! (+2 Skill Points to spend in Pro Skills)`, 'trophy');
   }
-  if (leveledUp) {
+  if (leveledUp && !silent) {
     audioEngine.playSfx('tada', state.settings);
   }
   return { leveledUp };
@@ -70,6 +76,7 @@ export function takeDrivingRangeLesson(state: GameState): { ok: boolean; message
     return { ok: false, message: `Need $${cost} for a Driving Range coaching session.` };
   }
   state.economy.cash -= cost;
+  clearHistory();
   const { leveledUp } = awardPlayerXp(state, 45, 0);
   if (!leveledUp) audioEngine.playSfx('perfect_swing', state.settings);
   return {
@@ -93,7 +100,8 @@ export function startPlayMode(
 
   let holeIndices: number[];
   if (mode === 'single_hole') {
-    holeIndices = [Math.max(0, Math.min(state.holes.length - 1, singleHoleIndex))];
+    const safeIdx = Number.isFinite(singleHoleIndex) ? Math.floor(singleHoleIndex) : 0;
+    holeIndices = [Math.max(0, Math.min(state.holes.length - 1, safeIdx))];
   } else {
     holeIndices = state.holes.map((_, idx) => idx);
   }
@@ -143,6 +151,9 @@ export function startPlayMode(
   state.playMode.scores = [];
   state.playMode.lastShotSummary = '';
   state.pendingTee = null;
+  state.movingBuildingId = null;
+  state.assigningStaffZoneId = null;
+  clearHistory();
   state.balls = state.balls.filter((b) => !b.isPlayerBall);
 
   setupCurrentPlayHole(state);
@@ -177,6 +188,9 @@ export function autoSelectClubAndAim(state: GameState): void {
   const tile = getTile(state, pm.ballX, pm.ballY);
   const onGreen = tile?.terrain === 'green';
   const inSand = tile?.terrain === 'sand';
+  if (onGreen) {
+    pm.shotShape = 'normal';
+  }
   const dist = Math.hypot(hole.flagX - pm.ballX, hole.flagY - pm.ballY);
   pm.selectedClubIndex = pickBestClub(dist, onGreen, inSand);
 
@@ -256,7 +270,8 @@ function executePlayerShot(state: GameState): void {
   const pm = state.playMode;
   const hole = state.holes[pm.holeIndices[pm.currentIdx]];
   if (!hole) return;
-  const club = CLUBS[pm.selectedClubIndex];
+  pm.selectedClubIndex = Math.max(0, Math.min(CLUBS.length - 1, Number(pm.selectedClubIndex) || 0));
+  const club = CLUBS[pm.selectedClubIndex] ?? CLUBS[0];
 
   state.balls = state.balls.filter((b) => !b.isPlayerBall);
 
@@ -316,7 +331,15 @@ export function stepPlayMode(state: GameState, dt: number): void {
   if (pm.phase === 'ball_in_motion') {
     const ball = state.balls.find((b) => b.isPlayerBall);
     const hole = state.holes[pm.holeIndices[pm.currentIdx]];
-    if (!ball || !hole) return;
+    if (!hole) {
+      exitPlayMode(state);
+      return;
+    }
+    if (!ball) {
+      pm.phase = 'aiming';
+      autoSelectClubAndAim(state);
+      return;
+    }
 
     if (ball.phase === 'holed') {
       completePlayerHole(state, hole);
@@ -385,7 +408,7 @@ function completePlayerHole(state: GameState, hole: (typeof state.holes)[number]
   if (diff === -1) state.playerProfile.careerBirdies++;
   if (diff <= -2) state.playerProfile.careerEagles++;
   const prevLvl = state.playerProfile.level;
-  awardPlayerXp(state, holeXp, 0);
+  awardPlayerXp(state, holeXp, 0, true);
 
   pm.lastShotSummary = `Hole #${hole.number} Complete: ${scoreWord} (${pm.strokesOnHole} on Par ${hole.ratings.par}) • +${holeXp} Pro XP`;
   const scoreSfx =
@@ -428,6 +451,7 @@ function completePlayerHole(state: GameState, hole: (typeof state.holes)[number]
 
 export function advanceToNextPlayHole(state: GameState): void {
   const pm = state.playMode;
+  if (!pm.active || pm.phase !== 'hole_complete') return;
   if (pm.currentIdx + 1 < pm.holeIndices.length) {
     pm.currentIdx++;
     setupCurrentPlayHole(state);
@@ -470,7 +494,7 @@ function finishRoundOrTournament(state: GameState): void {
     if (place === 1) state.playerProfile.careerWins++;
     const tXp = place === 1 ? 160 : place <= 3 ? 80 : 35;
     const tPts = place === 1 ? 2 : place <= 3 ? 1 : 0;
-    awardPlayerXp(state, tXp, tPts);
+    awardPlayerXp(state, tXp, tPts, true);
 
     state.tournament.lastResult = {
       tournamentName: def.name,
@@ -490,11 +514,15 @@ function finishRoundOrTournament(state: GameState): void {
     );
   } else {
     state.playerProfile.careerRounds++;
-    awardPlayerXp(state, toPar <= 0 ? 60 : 35, 0);
+    const prevLvl = state.playerProfile.level;
+    awardPlayerXp(state, toPar <= 0 ? 60 : 35, 0, true);
     const bonus = Math.max(100, pm.scores.length * 120 + (toPar <= 0 ? 350 : 0));
     state.economy.cash += bonus;
     state.economy.reputation = Math.min(100, state.economy.reputation + (toPar <= 0 ? 4 : 2));
     audioEngine.playSfx('applause_good', state.settings);
+    if (state.playerProfile.level > prevLvl) {
+      audioEngine.playSfx('level_up', state.settings, { delayMs: 420, priority: 'high' });
+    }
     addNews(
       state,
       `Played ${pm.scores.length} hole(s): ${totalStrokes} (${toPar === 0 ? 'E' : toPar > 0 ? '+' + toPar : toPar}). Course publicity +$${bonus}!`,
@@ -507,6 +535,7 @@ export function exitPlayMode(state: GameState): void {
   state.playMode.active = false;
   state.tournament.active = false;
   state.balls = state.balls.filter((b) => !b.isPlayerBall);
+  clearHistory();
   audioEngine.playSfx('ui_modal_close', state.settings);
 }
 

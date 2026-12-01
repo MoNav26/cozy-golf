@@ -54,6 +54,9 @@ export function isStandaloneEmbeddedBuild(): boolean {
 }
 
 export function safeStorageGet(key: string): string | null {
+  if (memoryStorage.has(key)) {
+    return memoryStorage.get(key) ?? null;
+  }
   try {
     return window.localStorage.getItem(key);
   } catch {
@@ -64,6 +67,7 @@ export function safeStorageGet(key: string): string | null {
 export function safeStorageSet(key: string, val: string): boolean {
   try {
     window.localStorage.setItem(key, val);
+    memoryStorage.delete(key);
     return true;
   } catch {
     memoryStorage.set(key, val);
@@ -72,9 +76,10 @@ export function safeStorageSet(key: string, val: string): boolean {
 }
 
 export function safeStorageRemove(key: string): void {
+  memoryStorage.delete(key);
   try {
     window.localStorage.removeItem(key);
   } catch {
-    memoryStorage.delete(key);
+    // ignore storage errors
   }
 }

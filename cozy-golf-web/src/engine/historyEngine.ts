@@ -47,6 +47,8 @@ export function applySnapshot(state: GameState, snapJson: string): void {
   state.selectedEntityId = null;
   state.selectedStaffId = null;
   state.movingBuildingId = null;
+  state.assigningStaffZoneId = null;
+  state.pendingTee = null;
   state.uiFanOpen = false;
   recalculateAllHoles(state);
 }

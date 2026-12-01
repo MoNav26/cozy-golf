@@ -256,7 +256,7 @@ class VfxEngine {
       const pos = gridToScreen(c.x, c.y, elev, cam, w, h);
       const rx = c.rx * 38 * cam.zoom;
       const ry = c.ry * 19 * cam.zoom;
-      const cg = ctx.createRadialGradient(pos.sx, pos.sy, rx * 0.1, pos.sx, pos.sy, rx);
+      const cg = ctx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
       cg.addColorStop(0, `rgba(8, 20, 24, ${c.alpha})`);
       cg.addColorStop(0.55, `rgba(8, 20, 24, ${c.alpha * 0.55})`);
       cg.addColorStop(1, 'rgba(8, 20, 24, 0)');

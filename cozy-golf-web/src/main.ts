@@ -18,7 +18,7 @@ import {
   upgradeStaff,
 } from './engine/builderEngine';
 import { isStandaloneEmbeddedBuild, safeStorageSet } from './engine/embeddedAssets';
-import { captureSnapshot, clearHistory, pushUndoSnapshot, redoState, undoState } from './engine/historyEngine';
+import { canRedo, canUndo, captureSnapshot, clearHistory, pushUndoSnapshot, redoState, undoState } from './engine/historyEngine';
 import { getInterpolatedElevation, gridToScreen, rotateGridForView, screenToGrid, syncIsoView } from './engine/isoMath';
 import {
   createBlankResortState,
@@ -63,7 +63,7 @@ import {
   saveToSlot,
   writeAutosave,
 } from './engine/saveManager';
-import { scaleSkillWithSoftCap, stepSimulation } from './engine/simulationEngine';
+import { pickBestClub, scaleSkillWithSoftCap, stepSimulation } from './engine/simulationEngine';
 import { vfxEngine } from './engine/vfxEngine';
 import type {
   AssetMode,
@@ -796,11 +796,21 @@ function staffIconKey(role: StaffRole): string {
   return role === 'drinkcart' ? 'drink' : role === 'marshal' ? 'marshal' : 'groundskeeper';
 }
 
+function renderLevelPips(cur: number, max: number): string {
+  return `<span class="level-pips" aria-label="Level ${cur} of ${max}">${Array.from(
+    { length: max },
+    (_, i) => `<span class="level-pip ${i < cur ? 'on' : ''}"></span>`
+  ).join('')}</span>`;
+}
+
 function renderSelectionCard(): string {
   if (state.playMode.active) return '';
   const b = state.selectedEntityId ? state.buildings.find((x) => x.id === state.selectedEntityId) : null;
   const s = state.selectedStaffId ? state.staff.find((x) => x.id === state.selectedStaffId) : null;
   if (!b && !s) return '';
+
+  const undoDisabled = canUndo() ? '' : 'disabled';
+  const redoDisabled = canRedo() ? '' : 'disabled';
 
   if (b) {
     const info = BUILDING_INFO[b.type];
@@ -815,7 +825,7 @@ function renderSelectionCard(): string {
     return `<div class="selection-card" data-selection="building" role="dialog" aria-label="${escapeHtml(info.label)} details">
       <div class="selection-head">
         ${SVG_ICONS.catBuildings}
-        <div class="selection-title"><strong>${escapeHtml(info.label)}</strong><span>Level ${lv} • ${stName} style • ${b.rotation * 90}°</span></div>
+        <div class="selection-title"><strong>${escapeHtml(info.label)}${renderLevelPips(lv, 6)}</strong><span>Level ${lv} • ${stName} style • ${b.rotation * 90}°</span></div>
         <button class="btn sq-btn-xs" data-action="close-selection" title="Close selection">${SVG_ICONS.close}</button>
       </div>
       <div class="selection-desc">${escapeHtml(info.description)}</div>
@@ -828,8 +838,8 @@ function renderSelectionCard(): string {
         <div><span>Footprint</span><strong>${b.size}×${b.size}</strong></div>
       </div>
       <div class="selection-history">
-        <button class="btn" data-action="undo">${SVG_ICONS.undo} Undo</button>
-        <button class="btn" data-action="redo">${SVG_ICONS.redo} Redo</button>
+        <button class="btn dock-history-btn" data-action="undo" ${undoDisabled}>${SVG_ICONS.undo} Undo</button>
+        <button class="btn dock-history-btn" data-action="redo" ${redoDisabled}>${SVG_ICONS.redo} Redo</button>
       </div>
       <div class="selection-actions">
         ${lv < 6 ? `<button class="btn btn-primary" data-action="upgrade-building" data-val="${escapeHtml(b.id)}">${SVG_ICONS.facility} Upgrade · $${upgCost.toLocaleString()}</button>` : '<span class="selection-max">MAX LEVEL</span>'}
@@ -843,6 +853,7 @@ function renderSelectionCard(): string {
 
   if (s) {
     const rev = s.role === 'drinkcart' ? Math.round(14 * (1 + ((s.level || 1) - 1) * 0.25)) : 0;
+    const lv = s.level || 1;
     const desc =
       s.role === 'groundskeeper'
         ? 'Maintains turf wear in a 5-tile radius.'
@@ -852,22 +863,22 @@ function renderSelectionCard(): string {
     return `<div class="selection-card" data-selection="staff" role="dialog" aria-label="${escapeHtml(s.name)} details">
     <div class="selection-head">
       ${SVG_ICONS[staffIconKey(s.role)]}
-      <div class="selection-title"><strong>${escapeHtml(s.name)}</strong><span>${getStaffRoleLabel(s.role)} • Level ${s.level || 1}</span></div>
+      <div class="selection-title"><strong>${escapeHtml(s.name)}${renderLevelPips(lv, 5)}</strong><span>${getStaffRoleLabel(s.role)} • Level ${lv}</span></div>
       <button class="btn sq-btn-xs" data-action="close-selection" title="Close selection">${SVG_ICONS.close}</button>
     </div>
     <div class="selection-desc">${desc}</div>
     <div class="selection-stats">
       <div><span>Income</span><strong>${rev ? `+$${rev} / service` : 'None'}</strong></div>
       <div><span>Wage</span><strong class="stat-cost">-$${s.wage.toLocaleString()}/day</strong></div>
-      <div><span>Level</span><strong>${s.level || 1} / 5</strong></div>
+      <div><span>Level</span><strong>${lv} / 5</strong></div>
       <div><span>Role</span><strong>${getStaffRoleLabel(s.role)}</strong></div>
     </div>
     <div class="selection-history">
-      <button class="btn" data-action="undo">${SVG_ICONS.undo} Undo</button>
-      <button class="btn" data-action="redo">${SVG_ICONS.redo} Redo</button>
+      <button class="btn dock-history-btn" data-action="undo" ${undoDisabled}>${SVG_ICONS.undo} Undo</button>
+      <button class="btn dock-history-btn" data-action="redo" ${redoDisabled}>${SVG_ICONS.redo} Redo</button>
     </div>
     <div class="selection-actions">
-      ${(s.level || 1) < 5 ? `<button class="btn btn-primary" data-action="upgrade-staff" data-val="${escapeHtml(s.id)}">${SVG_ICONS.staff} Upgrade · $${getStaffUpgradeCost(s.role, s.level || 1).toLocaleString()}</button>` : '<span class="selection-max">MAX LEVEL</span>'}
+      ${lv < 5 ? `<button class="btn btn-primary" data-action="upgrade-staff" data-val="${escapeHtml(s.id)}">${SVG_ICONS.staff} Upgrade · $${getStaffUpgradeCost(s.role, lv).toLocaleString()}</button>` : '<span class="selection-max">MAX LEVEL</span>'}
       <button class="btn btn-danger" data-action="fire" data-val="${escapeHtml(s.id)}">${SVG_ICONS.fire} Fire</button>
       <button class="btn" data-action="close-selection">${SVG_ICONS.close} Done</button>
     </div>
@@ -940,6 +951,7 @@ function renderHud(): void {
         </div>
         <div class="stat-chip" title="Day & Time of Day">
           ${SVG_ICONS.clock}
+          <span class="tod-dot" id="stat-tod-dot"></span>
           <span class="val"><span id="stat-day">D1</span> <span id="stat-clock">7:40 AM</span></span>
         </div>
         <div class="stat-chip" title="Wind Speed & Direction">
@@ -962,10 +974,11 @@ function renderHud(): void {
           <button class="btn sq-btn" data-action="open-modal" data-val="resort" title="Resort Finances, Land & Staff">${SVG_ICONS.resort}</button>
         `
         }
-        <button class="btn sq-btn" data-action="save-local" title="Save Resort">${SVG_ICONS.save}</button>
+        <div class="bar-divider" aria-hidden="true"></div>
+        <button class="btn sq-btn" data-action="save-local" title="Save Resort">${SVG_ICONS.save}<span class="dirty-dot ${window.__cozyGolfDirty ? 'active' : ''}" id="btn-dirty-dot"></span></button>
         <button class="btn sq-btn" data-action="load-local" title="Load Saved Resort">${SVG_ICONS.folder}</button>
         <button class="btn sq-btn ${state.settings.muted ? 'btn-danger' : ''}" data-action="toggle-mute" title="${state.settings.muted ? 'Unmute Audio' : 'Mute Audio'}">${state.settings.muted ? SVG_ICONS.speakerOff : SVG_ICONS.speaker}</button>
-        <button class="btn sq-btn" data-action="rotate-map" title="Rotate Map 90° (M)">${SVG_ICONS.rotateMap}</button>
+        <button class="btn sq-btn" data-action="rotate-map" title="Rotate Map 90° (M)">${SVG_ICONS.rotateMap}<span class="sq-badge">${(state.settings.mapRotation || 0) * 90}°</span></button>
         <button class="btn sq-btn" data-action="title-screen" title="Title Screen — New or Blank Resort">${SVG_ICONS.home}</button>
         <button class="btn sq-btn" data-action="open-modal" data-val="settings" title="Settings & Save/Load">${SVG_ICONS.settings}</button>
       </div>
@@ -975,14 +988,24 @@ function renderHud(): void {
 
   let holeBug = '';
   if (state.playMode.active) {
-    const hole = state.holes[state.playMode.holeIndices[state.playMode.currentIdx]];
+    const pm = state.playMode;
+    const hole = state.holes[pm.holeIndices[pm.currentIdx]];
     if (hole) {
+      const doneStrokes = pm.scores.reduce((a, s) => a + s.strokes, 0);
+      const donePar = pm.scores.reduce((a, s) => a + s.par, 0);
+      const toPar = doneStrokes - donePar;
+      const scoreCls = toPar < 0 ? 'score-under' : toPar > 0 ? 'score-over' : '';
+      const scoreLabel = pm.scores.length === 0 ? 'E' : toPar === 0 ? 'E' : toPar > 0 ? `+${toPar}` : `${toPar}`;
       holeBug = `
         <div class="play-hole-bug">
           <div class="bug-hole-num">${hole.number}</div>
           <div>
             <div style="font-size:13px;font-weight:800;color:var(--accent-gold)">${escapeHtml(hole.name)}</div>
-            <div style="font-size:11px;color:var(--text-muted)">PAR ${hole.ratings.par} • ${hole.ratings.yards} YDS • ${hole.ratings.overall.toFixed(1)}★</div>
+            <div class="play-bug-meta">
+              <span>PAR ${hole.ratings.par} • ${hole.ratings.yards} YDS • ${hole.ratings.overall.toFixed(1)}★</span>
+              <span id="play-bug-stroke" style="color:#fff;font-weight:700">Stroke ${pm.strokesOnHole + 1}</span>
+              <span class="score-pill ${scoreCls}" id="play-bug-score" title="Round Score to Par">${scoreLabel}</span>
+            </div>
           </div>
         </div>
       `;
@@ -1076,7 +1099,7 @@ function renderHud(): void {
               .map(
                 ([cat, icon, label]) => `
               <button class="cat-tab sq-tab ${state.selectedCategory === cat ? 'active' : ''}" data-action="cat" data-val="${cat}" title="${label}">
-                ${icon}
+                ${icon}<span class="cat-label">${label}</span>
               </button>`
               )
               .join('')}
@@ -1085,6 +1108,9 @@ function renderHud(): void {
           <div class="dock-sep"></div>
 
           <div class="controls-strip">
+            <button class="btn sq-btn dock-history-btn" id="btn-dock-undo" data-action="undo" title="Undo (Ctrl+Z)" ${canUndo() ? '' : 'disabled'}>${SVG_ICONS.undo}</button>
+            <button class="btn sq-btn dock-history-btn" id="btn-dock-redo" data-action="redo" title="Redo (Ctrl+Y)" ${canRedo() ? '' : 'disabled'}>${SVG_ICONS.redo}</button>
+            <div class="bar-divider" aria-hidden="true"></div>
             <button class="btn sq-btn ${state.selectedTool === 'select' ? 'btn-gold' : ''}" data-action="tool" data-val="select" title="Select / Pan & Inspect">${SVG_ICONS.pan}<span class="btn-label-mobile">Select</span></button>
             <button class="btn sq-btn ${state.selectedTool === 'rotate' ? 'btn-gold' : ''}" data-action="rotate-btn" title="Rotate Placement (R) — Current: ${state.buildingRotation * 90}°">
               ${SVG_ICONS.rotatePlacement}<span class="sq-badge">${state.buildingRotation * 90}°</span>
@@ -1107,14 +1133,14 @@ function renderHud(): void {
           ${
             isStaffTab
               ? `
-            <button class="tool-btn sq-tile" data-action="hire" data-val="groundskeeper" title="Hire Groundskeeper ($400 • $75/d)">
-              <span class="tool-emoji">${SVG_ICONS.groundskeeper}</span><span class="t-cost">$400</span>
+            <button class="tool-btn sq-tile ${state.economy.cash < 400 ? 'unaffordable' : ''}" data-action="hire" data-val="groundskeeper" title="Hire Groundskeeper ($400 • $75/d)">
+              <span class="tool-emoji">${SVG_ICONS.groundskeeper}</span><span class="t-name">Grounds</span><span class="t-cost">$400</span>
             </button>
-            <button class="tool-btn sq-tile" data-action="hire" data-val="drinkcart" title="Hire Drink Cart ($600 • $95/d)">
-              <span class="tool-emoji">${SVG_ICONS.drink}</span><span class="t-cost">$600</span>
+            <button class="tool-btn sq-tile ${state.economy.cash < 600 ? 'unaffordable' : ''}" data-action="hire" data-val="drinkcart" title="Hire Drink Cart ($600 • $95/d)">
+              <span class="tool-emoji">${SVG_ICONS.drink}</span><span class="t-name">Drink Cart</span><span class="t-cost">$600</span>
             </button>
-            <button class="tool-btn sq-tile" data-action="hire" data-val="marshal" title="Hire Course Marshal ($500 • $85/d)">
-              <span class="tool-emoji">${SVG_ICONS.marshal}</span><span class="t-cost">$500</span>
+            <button class="tool-btn sq-tile ${state.economy.cash < 500 ? 'unaffordable' : ''}" data-action="hire" data-val="marshal" title="Hire Course Marshal ($500 • $85/d)">
+              <span class="tool-emoji">${SVG_ICONS.marshal}</span><span class="t-name">Marshal</span><span class="t-cost">$500</span>
             </button>
             <div style="display:flex;align-items:center;padding:0 8px;font-size:11px;color:var(--text-muted)">
               Staff: <strong id="staff-count-inline" style="color:#fff;margin-left:4px">${state.staff.length}</strong>
@@ -1123,9 +1149,12 @@ function renderHud(): void {
               : tools
                   .map((t) => {
                     const locked = isToolLocked(state, t.id);
+                    const minCost = Number(t.cost.split('–')[0].replace(/[^0-9]/g, '')) || 0;
+                    const unaffordable = !locked && minCost > 0 && state.economy.cash < minCost;
                     return `
-            <button class="tool-btn sq-tile ${state.selectedTool === t.id ? 'active' : ''} ${locked ? 'locked' : ''}" data-action="tool" data-val="${t.id}" data-tool-hover="${t.id}" ${locked ? 'aria-disabled="true"' : ''} title="${locked ? getUnlockMessage(t.id) : `${t.label} (${t.cost})`}">
+            <button class="tool-btn sq-tile ${state.selectedTool === t.id ? 'active' : ''} ${locked ? 'locked' : ''} ${unaffordable ? 'unaffordable' : ''}" data-action="tool" data-val="${t.id}" data-tool-hover="${t.id}" ${locked ? 'aria-disabled="true"' : ''} title="${locked ? getUnlockMessage(t.id) : `${t.label} (${t.cost})`}">
               <img class="tool-thumb" src="${proceduralSprites.getToolThumbnailUrl(t.id, state.theme, state.buildingRotation, state.buildingStyle)}" alt="${t.label}" />
+              <span class="t-name">${escapeHtml(t.label)}</span>
               <span class="t-cost">${locked ? '🔒' : t.cost}</span>
             </button>`;
                   })
@@ -1182,12 +1211,14 @@ function renderPlayDock(): string {
   const hole = state.holes[pm.holeIndices[pm.currentIdx]];
   if (!hole) return '';
 
-  const distYds = Math.round(Math.hypot(hole.flagX - pm.ballX, hole.flagY - pm.ballY) * YARDS_PER_TILE);
+  const distTiles = Math.hypot(hole.flagX - pm.ballX, hole.flagY - pm.ballY);
+  const distYds = Math.round(distTiles * YARDS_PER_TILE);
   const ballTile = getTile(state, pm.ballX, pm.ballY);
   const terrain = ballTile?.terrain ?? 'rough';
   const tinfo = TERRAIN_INFO[terrain];
   const liePct = Math.round(getPlayerEffectiveLie(state, tinfo.liePenalty) * 100);
   const club = CLUBS[pm.selectedClubIndex];
+  const recClubIdx = pickBestClub(distTiles, terrain === 'green', terrain === 'sand');
   const pwrMult = getPlayerPowerMult(state);
   const sweetPct = Math.round(getPlayerSweetSpotHalfWidth(state) * 100);
   const sweetLeft = 50 - sweetPct / 2;
@@ -1196,6 +1227,8 @@ function renderPlayDock(): string {
     const totalStrokes = pm.scores.reduce((a, s) => a + s.strokes, 0);
     const totalPar = pm.scores.reduce((a, s) => a + s.par, 0);
     const toPar = totalStrokes - totalPar;
+    const toParCls = toPar < 0 ? 'score-under' : toPar > 0 ? 'score-over' : '';
+    const toParTxt = toPar === 0 ? 'E' : toPar > 0 ? `+${toPar}` : `${toPar}`;
     const res = state.tournament.lastResult;
 
     return `
@@ -1205,9 +1238,10 @@ function renderPlayDock(): string {
             <strong style="font-size:17px;color:var(--accent-gold)">
               ${res ? `${SVG_ICONS.trophy} ${escapeHtml(res.tournamentName)} — Finished #${res.place}!` : `${SVG_ICONS.crest} Round Complete!`}
             </strong>
-            <div style="font-size:13px;margin-top:3px">
-              Final Score: <strong>${totalStrokes}</strong> (${toPar === 0 ? 'Even Par' : toPar > 0 ? `+${toPar}` : toPar})
-              ${res ? ` • Prize Won: <strong style="color:#82f09e">$${res.prize.toLocaleString()}</strong>` : ''}
+            <div style="font-size:13px;margin-top:4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span>Final Score: <strong>${totalStrokes}</strong></span>
+              <span class="score-pill ${toParCls}">${toParTxt}</span>
+              ${res ? `<span>• Prize Won: <strong style="color:#82f09e">$${res.prize.toLocaleString()}</strong></span>` : ''}
             </div>
           </div>
           <button class="btn btn-primary" data-action="exit-play">Return to Course Designer</button>
@@ -1218,10 +1252,17 @@ function renderPlayDock(): string {
 
   if (pm.phase === 'hole_complete') {
     const hasMore = pm.currentIdx + 1 < pm.holeIndices.length;
+    const lastScore = pm.scores[pm.scores.length - 1];
+    const holeDiff = lastScore ? lastScore.strokes - lastScore.par : 0;
+    const holeCls = holeDiff < 0 ? 'score-under' : holeDiff > 0 ? 'score-over' : '';
+    const holeLabel = holeDiff === 0 ? 'Par' : holeDiff > 0 ? `+${holeDiff}` : `${holeDiff}`;
     return `
       <div class="play-dock">
         <div class="play-header">
-          <div><strong style="font-size:16px;color:#82f09e">${escapeHtml(pm.lastShotSummary)}</strong></div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong style="font-size:16px;color:#82f09e">${escapeHtml(pm.lastShotSummary)}</strong>
+            ${lastScore ? `<span class="score-pill ${holeCls}">${lastScore.strokes} (${holeLabel})</span>` : ''}
+          </div>
           <button class="btn btn-gold" data-action="next-hole">
             ${hasMore ? `Next Hole (#${state.holes[pm.holeIndices[pm.currentIdx + 1]].number}) →` : `Finish Round ${SVG_ICONS.trophy}`}
           </button>
@@ -1252,10 +1293,10 @@ function renderPlayDock(): string {
           ${(
             [
               ['normal', '●', 'Normal Shot'],
-              ['fade_l', 'Fade', 'Fade (left to right)'],
-              ['fade_r', 'Draw', 'Draw (right to left)'],
-              ['loft', '↑', 'High Loft'],
-              ['punch', '↓', 'Low Punch'],
+              ['fade_l', '↱ Fade', 'Fade (left to right)'],
+              ['fade_r', '↰ Draw', 'Draw (right to left)'],
+              ['loft', '↑ Loft', 'High Loft'],
+              ['punch', '↓ Punch', 'Low Punch'],
             ] as const
           )
             .map(
@@ -1274,14 +1315,17 @@ function renderPlayDock(): string {
           <div>
             <div style="font-weight:800;color:#fff">${tinfo.label}</div>
             <div style="font-size:10px;color:${liePct >= 95 ? '#82f09e' : '#f0cf6b'}">Lie: ${liePct}%</div>
+            <div class="lie-bar-track"><div class="lie-bar-fill" style="width:${Math.min(100, liePct)}%"></div></div>
           </div>
         </div>
 
         <div class="club-strip">
           ${CLUBS.map((c, idx) => {
             const yds = Math.round(c.maxYards * (c.isPutter ? 1 : pwrMult));
+            const isRec = idx === recClubIdx;
             return `
-            <button class="club-btn ${pm.selectedClubIndex === idx ? 'active' : ''}" data-action="club" data-val="${idx}" title="${c.name} (${yds}y with Power ${state.playerProfile.skills.power}/20)">
+            <button class="club-btn ${pm.selectedClubIndex === idx ? 'active' : ''}" style="position:relative" data-action="club" data-val="${idx}" title="${c.name} (${yds}y with Power ${state.playerProfile.skills.power}/20)${isRec ? ' • Caddie Pick' : ''}">
+              ${isRec ? '<span style="position:absolute;top:2px;right:4px;font-size:7px;color:#8effb4;line-height:1" aria-hidden="true">●</span>' : ''}
               <span>${c.shortName}</span>
               <span class="club-yds">${yds}y</span>
             </button>`;
@@ -1331,6 +1375,24 @@ function updateHudTick(): void {
   setText('stat-golfers', `${state.golfers.length}/${cap}`);
   setText('stat-day', `D${state.economy.day}`);
   setText('stat-clock', formatClock(state.economy.timeOfDay));
+
+  const todDot = document.getElementById('stat-tod-dot');
+  if (todDot) {
+    const tod = state.economy.timeOfDay;
+    const nextCls = tod > 0.85 ? 'tod-dot night' : tod > 0.65 ? 'tod-dot dusk' : 'tod-dot';
+    if (todDot.className !== nextCls) todDot.className = nextCls;
+  }
+
+  const dirtyDot = document.getElementById('btn-dirty-dot');
+  if (dirtyDot) {
+    dirtyDot.classList.toggle('active', Boolean(window.__cozyGolfDirty));
+  }
+
+  const undoBtn = document.getElementById('btn-dock-undo') as HTMLButtonElement | null;
+  if (undoBtn) undoBtn.disabled = !canUndo();
+  const redoBtn = document.getElementById('btn-dock-redo') as HTMLButtonElement | null;
+  if (redoBtn) redoBtn.disabled = !canRedo();
+
   const windRad = state.windAngle + ((state.settings.mapRotation || 0) * Math.PI) / 2;
   setText('stat-wind', `${state.windSpeed} ${windDirLabel(windRad)}`);
   const windDialKey = `${windRad.toFixed(3)}`;
@@ -1349,6 +1411,14 @@ function updateHudTick(): void {
     const par = pm.scores.reduce((a, s) => a + s.par, 0);
     const diff = total - par;
     setText('scorecard-total', pm.scores.length > 0 ? `${total} (${diff === 0 ? 'E' : diff > 0 ? '+' + diff : diff})` : 'In Progress');
+    setText('play-bug-stroke', `Stroke ${pm.strokesOnHole + 1}`);
+    const bugScore = document.getElementById('play-bug-score');
+    if (bugScore) {
+      const lbl = pm.scores.length === 0 ? 'E' : diff === 0 ? 'E' : diff > 0 ? `+${diff}` : `${diff}`;
+      const cls = `score-pill ${diff < 0 ? 'score-under' : diff > 0 ? 'score-over' : ''}`.trim();
+      if (bugScore.textContent !== lbl) bugScore.textContent = lbl;
+      if (bugScore.className !== cls) bugScore.className = cls;
+    }
 
     const scBody = document.getElementById('scorecard-body');
     if (scBody) {
@@ -1498,20 +1568,39 @@ function renderModal(): void {
   if (modal === 'welcome') {
     modalRoot.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal-card" style="text-align:center;max-width:560px">
-          <div class="brand-crest" style="width:44px;height:44px;margin:0 auto 10px;font-size:22px">${SVG_ICONS.crest}</div>
-          <h2 style="margin:0 0 4px;font-size:26px;letter-spacing:.5px">Cozy Golf</h2>
-          <p style="margin:0 0 14px;color:var(--accent-gold);font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:1.4px">Portable Resort Designer</p>
-          <p style="margin:0 0 16px;color:var(--text-muted);font-size:13.5px;line-height:1.5">
-            Design dream golf courses, sculpt rolling fairways, manage your luxury resort, play your own holes, and host championships.
-            Built with high-DPI stylized visuals and procedural audio.
+        <div class="modal-card welcome-hero" style="text-align:center;max-width:600px">
+          <div class="brand-crest" style="width:48px;height:48px;margin:0 auto 10px;font-size:24px">${SVG_ICONS.crest}</div>
+          <h2 style="margin:0 0 4px;font-size:28px;letter-spacing:.5px;color:#fff">Cozy Golf</h2>
+          <p style="margin:0 0 12px;color:var(--accent-gold);font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:1.6px">Portable Resort Designer &amp; Championship Sim</p>
+          <p style="margin:0 0 14px;color:var(--text-muted);font-size:13px;line-height:1.5">
+            Sculpt rolling fairways, craft signature holes, manage a thriving 5-star resort, step onto the tee yourself, and host championship tours — all in a single portable app.
           </p>
-          <div style="display:flex;justify-content:center;gap:10px;margin-top:16px;flex-wrap:wrap">
-            <button class="btn btn-primary" style="padding:10px 22px;font-size:14px" data-action="close-modal">${SVG_ICONS.crest} Continue Current Resort</button>
-            <button class="btn btn-gold" style="padding:10px 22px;font-size:14px" data-action="welcome-play">${SVG_ICONS.golfer} Play Starter Course Now</button>
-            <button class="btn btn-danger" style="padding:10px 18px" data-action="new-resort">${SVG_ICONS.sprout} New Generated Resort</button>
-            <button class="btn" style="padding:10px 18px" data-action="new-blank-resort">${SVG_ICONS.blank} Blank Resort</button>
-            ${hasAnySave() ? `<button class="btn" style="padding:10px 18px" data-action="load-local">${SVG_ICONS.folder} Resume Saved Resort</button>` : ''}
+          <div class="welcome-grid">
+            <button class="btn btn-primary welcome-card-btn" data-action="close-modal">
+              <strong>${SVG_ICONS.crest} Continue Resort</strong>
+              <span>Resume building ${escapeHtml(state.courseName)} (${state.holes.length} holes).</span>
+            </button>
+            <button class="btn btn-gold welcome-card-btn" data-action="welcome-play">
+              <strong>${SVG_ICONS.golfer} Play Course Now</strong>
+              <span>Tee off on your current layout &amp; earn Pro Skill XP.</span>
+            </button>
+            <button class="btn btn-danger welcome-card-btn" data-action="new-resort">
+              <strong>${SVG_ICONS.sprout} New Generated Resort</strong>
+              <span>Generate a fresh scenic course with ready-to-play holes.</span>
+            </button>
+            <button class="btn welcome-card-btn" data-action="new-blank-resort">
+              <strong>${SVG_ICONS.blank} Blank Canvas</strong>
+              <span>Start from untouched countryside &amp; sculpt from scratch.</span>
+            </button>
+          </div>
+          ${hasAnySave() ? `<div style="display:flex;justify-content:center;margin-top:4px"><button class="btn" style="padding:8px 18px" data-action="load-local">${SVG_ICONS.folder} Resume Saved Resort</button></div>` : ''}
+          <div class="welcome-shortcuts">
+            <span><strong>WASD / Drag</strong> Pan</span>
+            <span><strong>Scroll</strong> Zoom</span>
+            <span><strong>R</strong> Rotate</span>
+            <span><strong>M</strong> Compass</span>
+            <span><strong>Ctrl+Z</strong> Undo</span>
+            <span><strong>Space</strong> Pause / Swing</span>
           </div>
         </div>
       </div>
@@ -1526,73 +1615,82 @@ function renderModal(): void {
 
   if (modal === 'settings') {
     const s = state.settings;
+    const biomeColors: Record<BiomeTheme, string> = {
+      parkland: '#3da35d',
+      desert: '#d8a85a',
+      links: '#5b8c74',
+      tropical: '#20b2aa',
+    };
     modalRoot.innerHTML = `
       <div class="modal-backdrop" data-action="backdrop-close">
         <div class="modal-card">
           <div class="modal-title-row">
-            <h3 class="modal-title">${SVG_ICONS.settings} Settings</h3>
+            <h3 class="modal-title">${SVG_ICONS.settings} Settings &amp; Resort Setup</h3>
             <button class="btn" data-action="close-modal">${SVG_ICONS.close} Close</button>
           </div>
 
-          <div style="font-size:12px;color:var(--text-muted);margin:2px 0 10px;line-height:1.45">Built-in modern stylized visuals and procedural audio. No external game assets are loaded.</div>
-
-          <div class="setting-row">
-            <span data-label="sfx-vol">Sound Effects Volume (${Math.round(s.sfxVolume * 100)}%)</span>
-            <input type="range" min="0" max="100" value="${Math.round(s.sfxVolume * 100)}" data-input="sfx-vol" />
-          </div>
-
-          <div class="setting-row">
-            <span data-label="music-vol">Music Volume (${Math.round(s.musicVolume * 100)}%)</span>
-            <input type="range" min="0" max="100" value="${Math.round(s.musicVolume * 100)}" data-input="music-vol" />
-          </div>
-
-          <div class="setting-row mobile-speed-setting">
-            <span>Simulation Speed</span>
-            <div class="seg-group">
-              ${['0', '1', '2', '3']
-                .map(
-                  (v) =>
-                    `<button class="seg-btn ${s.simSpeed === Number(v) ? 'active' : ''}" data-action="speed" data-val="${v}" title="${v === '0' ? 'Pause' : `Speed ${v}×`}">${v === '0' ? '⏸' : `${v}×`}</button>`
-                )
-                .join('')}
+          <div class="settings-section">
+            <div class="settings-section-title">Audio &amp; Simulation</div>
+            <div class="setting-row">
+              <span data-label="sfx-vol">Sound Effects Volume (${Math.round(s.sfxVolume * 100)}%)</span>
+              <input type="range" min="0" max="100" value="${Math.round(s.sfxVolume * 100)}" data-input="sfx-vol" />
+            </div>
+            <div class="setting-row">
+              <span data-label="music-vol">Music Volume (${Math.round(s.musicVolume * 100)}%)</span>
+              <input type="range" min="0" max="100" value="${Math.round(s.musicVolume * 100)}" data-input="music-vol" />
+            </div>
+            <div class="setting-row mobile-speed-setting" style="border-bottom:none">
+              <span>Simulation Speed</span>
+              <div class="seg-group">
+                ${['0', '1', '2', '3']
+                  .map(
+                    (v) =>
+                      `<button class="seg-btn ${s.simSpeed === Number(v) ? 'active' : ''}" data-action="speed" data-val="${v}" title="${v === '0' ? 'Pause' : `Speed ${v}×`}">${v === '0' ? '⏸' : `${v}×`}</button>`
+                  )
+                  .join('')}
+              </div>
             </div>
           </div>
 
-          <div class="setting-row">
-            <span>Display Options</span>
-            <div class="controls-strip">
-              <button class="btn ${s.muted ? 'btn-danger' : ''}" data-action="toggle-mute">${s.muted ? `${SVG_ICONS.speakerOff} Muted` : `${SVG_ICONS.speaker} Sound On`}</button>
-              <button class="btn ${s.showGrid ? 'btn-gold' : ''}" data-action="toggle-grid">Grid: ${s.showGrid ? 'ON' : 'OFF'}</button>
-              <button class="btn ${s.showHoleLines ? 'btn-gold' : ''}" data-action="toggle-lines">Hole Arcs: ${s.showHoleLines ? 'ON' : 'OFF'}</button>
-              <button class="btn ${s.showBubbles ? 'btn-gold' : ''}" data-action="toggle-bubbles">Bubbles: ${s.showBubbles ? 'ON' : 'OFF'}</button>
-              <button class="btn ${s.showGuests !== false ? 'btn-gold' : ''}" data-action="toggle-guests">Guests: ${s.showGuests !== false ? 'ON' : 'OFF'}</button>
+          <div class="settings-section">
+            <div class="settings-section-title">Visual Overlays &amp; Biome</div>
+            <div class="setting-row">
+              <span>Display Options</span>
+              <div class="controls-strip">
+                <button class="btn ${s.muted ? 'btn-danger' : ''}" data-action="toggle-mute">${s.muted ? `${SVG_ICONS.speakerOff} Muted` : `${SVG_ICONS.speaker} Sound On`}</button>
+                <button class="btn ${s.showGrid ? 'btn-gold' : ''}" data-action="toggle-grid">Grid: ${s.showGrid ? 'ON' : 'OFF'}</button>
+                <button class="btn ${s.showHoleLines ? 'btn-gold' : ''}" data-action="toggle-lines">Hole Arcs: ${s.showHoleLines ? 'ON' : 'OFF'}</button>
+                <button class="btn ${s.showBubbles ? 'btn-gold' : ''}" data-action="toggle-bubbles">Bubbles: ${s.showBubbles ? 'ON' : 'OFF'}</button>
+                <button class="btn ${s.showGuests !== false ? 'btn-gold' : ''}" data-action="toggle-guests">Guests: ${s.showGuests !== false ? 'ON' : 'OFF'}</button>
+              </div>
+            </div>
+            <div class="setting-row" style="border-bottom:none">
+              <span>Resort Biome</span>
+              <div class="seg-group">
+                ${(['parkland', 'desert', 'links', 'tropical'] as const)
+                  .map(
+                    (b) =>
+                      `<button class="seg-btn ${state.theme === b ? 'active' : ''}" data-action="biome" data-val="${b}"><span class="biome-swatch" style="background:${biomeColors[b]}"></span>${BIOMES[b].name.split(' ')[0]}</button>`
+                  )
+                  .join('')}
+              </div>
             </div>
           </div>
 
-          <div class="setting-row">
-            <span>Resort Biome (Re-Theme Current Course)</span>
-            <div class="seg-group">
-              ${(['parkland', 'desert', 'links', 'tropical'] as const)
-                .map(
-                  (b) =>
-                    `<button class="seg-btn ${state.theme === b ? 'active' : ''}" data-action="biome" data-val="${b}">${BIOMES[b].name.split(' ')[0]}</button>`
-                )
-                .join('')}
-            </div>
-          </div>
-
-          <div class="setting-row" style="border-bottom:none;padding-top:14px">
-            <span>Save / New Resort</span>
-            <div class="controls-strip">
-              <button class="btn btn-primary" data-action="save-local">${SVG_ICONS.save} Save Game</button>
-              <button class="btn" data-action="title-screen">${SVG_ICONS.home} Title Screen</button>
-              <button class="btn" data-action="undo" title="Undo (Ctrl+Z)">${SVG_ICONS.undo} Undo</button>
-              <button class="btn" data-action="redo" title="Redo (Ctrl+Y)">${SVG_ICONS.redo} Redo</button>
-              <button class="btn" data-action="load-local">${SVG_ICONS.folder} Load Save</button>
-              <button class="btn" data-action="export-json">${SVG_ICONS.download} Export JSON</button>
-              <button class="btn" data-action="import-json">${SVG_ICONS.upload} Import JSON</button>
-              <button class="btn btn-danger" data-action="new-resort">${SVG_ICONS.sprout} New Resort</button>
-              <button class="btn" data-action="new-blank-resort" title="Start from clear, generated-free land">${SVG_ICONS.blank} Blank Resort</button>
+          <div class="settings-section" style="margin-bottom:0">
+            <div class="settings-section-title">Save Slots, History &amp; Backup</div>
+            <div class="setting-row" style="border-bottom:none;padding-top:4px">
+              <div class="controls-strip">
+                <button class="btn btn-primary" data-action="save-local">${SVG_ICONS.save} Save Game</button>
+                <button class="btn" data-action="load-local">${SVG_ICONS.folder} Load Save</button>
+                <button class="btn" data-action="undo" title="Undo (Ctrl+Z)">${SVG_ICONS.undo} Undo</button>
+                <button class="btn" data-action="redo" title="Redo (Ctrl+Y)">${SVG_ICONS.redo} Redo</button>
+                <button class="btn" data-action="export-json">${SVG_ICONS.download} Export JSON</button>
+                <button class="btn" data-action="import-json">${SVG_ICONS.upload} Import JSON</button>
+                <button class="btn" data-action="title-screen">${SVG_ICONS.home} Title Screen</button>
+                <button class="btn btn-danger" data-action="new-resort">${SVG_ICONS.sprout} New Resort</button>
+                <button class="btn" data-action="new-blank-resort" title="Start from clear, generated-free land">${SVG_ICONS.blank} Blank Resort</button>
+              </div>
             </div>
           </div>
         </div>
@@ -1603,28 +1701,41 @@ function renderModal(): void {
 
   if (modal === 'resort') {
     const { buildingUpkeep, staffWages, turfUpkeep } = getDailyUpkeepBreakdown(state);
+    const totalCosts = buildingUpkeep + staffWages + turfUpkeep;
     const fairFee = Math.round(35 + state.economy.courseRating * 26 + state.holes.length * 4);
+    const cap = getMaxGolferCapacity(state);
+    const feeDiff = state.economy.greensFee - fairFee;
+    const demandCls = feeDiff > 25 ? 'bad' : feeDiff > 10 ? 'warn' : '';
+    const demandText = feeDiff > 25 ? 'Overpriced' : feeDiff > 10 ? 'Pricey' : feeDiff < -15 ? 'Bargain' : 'Fair Value';
     const parcels = state.economy.unlockedParcels;
 
     modalRoot.innerHTML = `
       <div class="modal-backdrop" data-action="backdrop-close">
         <div class="modal-card">
           <div class="modal-title-row">
-            <h3 class="modal-title">${SVG_ICONS.resort} Resort Management & Finances</h3>
+            <h3 class="modal-title">${SVG_ICONS.resort} Resort Management &amp; Finances</h3>
             <button class="btn" data-action="close-modal">${SVG_ICONS.close} Close</button>
+          </div>
+
+          <div class="kpi-strip">
+            <div class="kpi-card"><span>Funds</span><strong style="color:#8effb4">$${Math.round(state.economy.cash).toLocaleString()}</strong></div>
+            <div class="kpi-card"><span>Course Rating</span><strong style="color:var(--accent-gold)">${state.economy.courseRating.toFixed(1)}★</strong></div>
+            <div class="kpi-card"><span>Golfers / Cap</span><strong>${state.golfers.length} / ${cap}</strong></div>
+            <div class="kpi-card"><span>Daily Costs</span><strong style="color:#ffadad">-$${totalCosts.toLocaleString()}/d</strong></div>
           </div>
 
           <div class="setting-row">
             <div>
               <strong data-label="greens-fee">Greens Fee: $${state.economy.greensFee}</strong>
+              <span class="demand-pill ${demandCls}">${demandText}</span>
               <div style="font-size:11px;color:var(--text-muted)">Suggested fair price for ${state.economy.courseRating.toFixed(1)}★ (${state.holes.length} holes): ~$${fairFee}</div>
             </div>
             <input type="range" min="20" max="240" step="5" value="${state.economy.greensFee}" data-input="greens-fee" />
           </div>
 
           <div class="setting-row">
-            <span>Daily Operating Costs</span>
-            <span>Buildings: $${buildingUpkeep} • Staff: $${staffWages} • Turf: $${turfUpkeep} (<strong>$${buildingUpkeep + staffWages + turfUpkeep}/day</strong>)</span>
+            <span>Operating Breakdown</span>
+            <span>Buildings: $${buildingUpkeep} • Staff: $${staffWages} • Turf: $${turfUpkeep} (<strong>$${totalCosts}/day</strong>)</span>
           </div>
 
           <h4 style="color:var(--accent-gold);margin:14px 0 6px 0">${SVG_ICONS.land} Expand Resort Land ($12,000 per parcel)</h4>
@@ -1713,15 +1824,15 @@ function renderModal(): void {
           <p style="font-size:12.5px;color:var(--text-muted);margin-top:0">
             Host prestigious events on your course! Compete across all your holes against touring pros for huge cash purses, reputation, and trophies.
           </p>
-          <div style="margin-bottom:12px;font-size:13px">
-            <strong>Trophy Case:</strong>
+          <div class="trophy-shelf">
+            <strong style="color:var(--accent-gold);margin-right:4px">Trophy Case:</strong>
             ${
               wonIds.length === 0
-                ? '<span style="color:var(--text-muted)"> No trophies won yet</span>'
+                ? '<span style="color:var(--text-muted)">No championship trophies won yet — host an event below!</span>'
                 : wonIds
                     .map((id) => {
                       const def = TOURNAMENTS.find((t) => t.id === id);
-                      return def ? `<span style="margin-left:8px">${def.trophyIcon} ${def.name}</span>` : '';
+                      return def ? `<span class="trophy-pill">${def.trophyIcon} ${def.name}</span>` : '';
                     })
                     .join('')
             }
@@ -1823,7 +1934,7 @@ function renderModal(): void {
               .map((sk) => {
                 const lv = prof.skills[sk.key];
                 const canUp = prof.skillPoints > 0 && lv < 20;
-                const pips = Array.from({ length: 20 }, (_, i) => `<span class="skill-pip ${i < lv ? 'filled' : ''}"></span>`).join('');
+                const pips = Array.from({ length: 20 }, (_, i) => `<span class="skill-pip ${i < lv ? `filled${i >= 10 ? ' mastery' : ''}` : ''}"></span>`).join('');
                 return `
                   <div class="skill-row">
                     <div class="skill-row-info">

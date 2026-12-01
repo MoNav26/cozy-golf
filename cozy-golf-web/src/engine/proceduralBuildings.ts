@@ -257,8 +257,17 @@ export function renderProceduralBuilding(
           ) {
             continue;
           }
+          // Outer window frame + projecting sill & lintel
           addPoly(makeFaceQuad(f, wu - hw, wu + hw, wz - hh, wz + hh), windowFrame, 0.04, false);
-          addPoly(makeFaceQuad(f, wu - hw * 0.72, wu + hw * 0.72, wz - hh * 0.72, wz + hh * 0.72), windowGlass, 0.05, false);
+          addPoly(makeFaceQuad(f, wu - hw * 1.12, wu + hw * 1.12, wz - hh - 0.025, wz - hh + 0.015), tintColor(stone, -10), 0.048, false);
+          addPoly(makeFaceQuad(f, wu - hw * 1.06, wu + hw * 1.06, wz + hh - 0.012, wz + hh + 0.024), tintColor(trim, -8), 0.048, false);
+          // Glass pane with warm glow tint & sky reflection stripe
+          addPoly(makeFaceQuad(f, wu - hw * 0.72, wu + hw * 0.72, wz - hh * 0.72, wz + hh * 0.72), windowGlass, 0.052, false);
+          addPoly(makeFaceQuad(f, wu - hw * 0.56, wu + hw * 0.56, wz - hh * 0.62, wz - hh * 0.14), 'rgba(255, 212, 128, 0.24)', 0.056, false);
+          addPoly(makeFaceQuad(f, wu - hw * 0.62, wu - hw * 0.15, wz + hh * 0.15, wz + hh * 0.62), 'rgba(186, 232, 255, 0.28)', 0.057, false);
+          // Cross mullions
+          addPoly(makeFaceQuad(f, wu - 0.011, wu + 0.011, wz - hh * 0.72, wz + hh * 0.72), windowFrame, 0.06, false);
+          addPoly(makeFaceQuad(f, wu - hw * 0.72, wu + hw * 0.72, wz - 0.011, wz + 0.011), windowFrame, 0.06, false);
         }
       }
     }
@@ -274,9 +283,16 @@ export function renderProceduralBuilding(
     ] as const) {
       const mid = (f.a + f.b) / 2;
       const hw = f.b - f.a > 1 ? 0.17 : 0.12;
+      const topZ = Math.min(z1, z0 + 0.52);
       const bias = vis ? 1.05 : 0.02;
-      addPoly(makeFaceQuad(f, mid - hw - 0.04, mid + hw + 0.04, z0, Math.min(z1, z0 + 0.5)), '#6b4528', bias, false);
-      addPoly(makeFaceQuad(f, mid - hw, mid + hw, z0, Math.min(z1, z0 + 0.46)), '#2f2118', bias + 0.08, false);
+      // Stone entrance step
+      addPoly(makeFaceQuad(f, mid - hw - 0.07, mid + hw + 0.07, z0, z0 + 0.045), tintColor(stone, 8), bias - 0.02, false);
+      // Trim casing, paneled wood door, transom light, and brass handle
+      addPoly(makeFaceQuad(f, mid - hw - 0.04, mid + hw + 0.04, z0 + 0.04, topZ), '#6b4528', bias, false);
+      addPoly(makeFaceQuad(f, mid - hw, mid + hw, z0 + 0.04, topZ - 0.04), '#3d291c', bias + 0.06, false);
+      addPoly(makeFaceQuad(f, mid - hw * 0.72, mid + hw * 0.72, topZ - 0.14, topZ - 0.055), 'rgba(255, 224, 150, 0.55)', bias + 0.09, false);
+      addPoly(makeFaceQuad(f, mid - 0.01, mid + 0.01, z0 + 0.05, topZ - 0.15), '#593b27', bias + 0.09, false);
+      addPoly(makeFaceQuad(f, mid + hw * 0.42, mid + hw * 0.62, z0 + 0.19, z0 + 0.23), '#f2d16b', bias + 0.11, false);
     }
   };
 
@@ -284,6 +300,7 @@ export function renderProceduralBuilding(
     const wallCol = opts.wall || wallMain;
     const extra = opts.extra || 0;
     const wallFaces = getWallFaces(x0, x1, y0, y1);
+    const hSpan = z1 - z0;
     for (const f of wallFaces) {
       const pts: Pt3[] =
         f.axis === 'x'
@@ -300,6 +317,20 @@ export function renderProceduralBuilding(
               [f.fixed, f.a, z1],
             ];
       addPoly(pts, tintColor(wallCol, f.shade), extra);
+
+      // Grounded stone plinth & top frieze course on main architectural masses
+      if (z0 === 0 && hSpan >= 0.65 && f.b - f.a >= 0.45) {
+        addPoly(makeFaceQuad(f, f.a, f.b, 0, 0.07), tintColor(stone, f.shade - 8), extra + 0.02, false);
+      }
+      if (hSpan >= 0.6 && f.b - f.a >= 0.55 && opts.windows !== false) {
+        const bands = Math.min(4, Math.floor(hSpan / 0.34));
+        for (let bi = 1; bi <= bands; bi++) {
+          const bz = z0 + (hSpan * bi) / (bands + 1);
+          addPoly(makeFaceQuad(f, f.a + 0.02, f.b - 0.02, bz - 0.008, bz + 0.008), tintColor(wallCol, f.shade - 10), extra + 0.015, false);
+        }
+        // Subtle under-eave shadow trim strip at roof line
+        addPoly(makeFaceQuad(f, f.a, f.b, z1 - 0.035, z1), tintColor(wallCol, f.shade - 20), extra + 0.025, false);
+      }
     }
     addPoly(
       [
@@ -313,6 +344,20 @@ export function renderProceduralBuilding(
     );
     if (opts.windows !== false) addWindows(x0, x1, y0, y1, z0, z1, opts);
     if (opts.doors) addDoors(x0, x1, y0, y1, z0, z1);
+  };
+
+  const addRoofDetail = (p0: Pt3, p1: Pt3, p2: Pt3, p3: Pt3, col: string) => {
+    const lineCol = tintColor(col, pal.roofKind === 'terracotta' ? -22 : -18);
+    const rows = pal.roofKind === 'thatch' ? 3 : 4;
+    for (let r = 1; r < rows; r++) {
+      const t = r / rows;
+      const a: Pt3 = [p0[0] + (p3[0] - p0[0]) * t, p0[1] + (p3[1] - p0[1]) * t, p0[2] + (p3[2] - p0[2]) * t + 0.006];
+      const b: Pt3 = [p1[0] + (p2[0] - p1[0]) * t, p1[1] + (p2[1] - p1[1]) * t, p1[2] + (p2[2] - p1[2]) * t + 0.006];
+      const band = 0.014;
+      const c: Pt3 = [b[0], b[1], b[2] + band];
+      const d: Pt3 = [a[0], a[1], a[2] + band];
+      addPoly([a, b, c, d], lineCol, 0.63, false);
+    }
   };
 
   const addGableRoof = (
@@ -332,14 +377,32 @@ export function renderProceduralBuilding(
     const ry1 = y1 + overhang;
     if (ridgeAxis === 'x') {
       const ym = (y0 + y1) / 2;
-      addPoly([[rx0, ry0, zBase], [rx1, ry0, zBase], [rx1, ym, zBase + height], [rx0, ym, zBase + height]], tintColor(color, -8), 0.6);
-      addPoly([[rx0, ry1, zBase], [rx1, ry1, zBase], [rx1, ym, zBase + height], [rx0, ym, zBase + height]], tintColor(color, 16), 0.6);
+      const backA: Pt3 = [rx0, ry0, zBase];
+      const backB: Pt3 = [rx1, ry0, zBase];
+      const backC: Pt3 = [rx1, ym, zBase + height];
+      const backD: Pt3 = [rx0, ym, zBase + height];
+      const frontA: Pt3 = [rx0, ry1, zBase];
+      const frontB: Pt3 = [rx1, ry1, zBase];
+      addPoly([backA, backB, backC, backD], tintColor(color, -8), 0.6);
+      addPoly([frontA, frontB, backC, backD], tintColor(color, 16), 0.6);
+      addRoofDetail(backA, backB, backC, backD, color);
+      addRoofDetail(frontA, frontB, backC, backD, color);
+      addPoly([[rx0, ym - 0.03, zBase + height], [rx1, ym - 0.03, zBase + height], [rx1, ym + 0.03, zBase + height + 0.025], [rx0, ym + 0.03, zBase + height + 0.025]], tintColor(color, 26), 0.68, false);
       addPoly([[x0, y0, zBase], [x0, y1, zBase], [x0, ym, zBase + height]], tintColor(wallAlt, -10), 0.15);
       addPoly([[x1, y0, zBase], [x1, y1, zBase], [x1, ym, zBase + height]], tintColor(wallAlt, -16), 0.15);
     } else {
       const xm = (x0 + x1) / 2;
-      addPoly([[rx0, ry0, zBase], [rx0, ry1, zBase], [xm, ry1, zBase + height], [xm, ry0, zBase + height]], tintColor(color, -8), 0.6);
-      addPoly([[rx1, ry0, zBase], [rx1, ry1, zBase], [xm, ry1, zBase + height], [xm, ry0, zBase + height]], tintColor(color, 16), 0.6);
+      const leftA: Pt3 = [rx0, ry0, zBase];
+      const leftB: Pt3 = [rx0, ry1, zBase];
+      const leftC: Pt3 = [xm, ry1, zBase + height];
+      const leftD: Pt3 = [xm, ry0, zBase + height];
+      const rightA: Pt3 = [rx1, ry0, zBase];
+      const rightB: Pt3 = [rx1, ry1, zBase];
+      addPoly([leftA, leftB, leftC, leftD], tintColor(color, -8), 0.6);
+      addPoly([rightA, rightB, leftC, leftD], tintColor(color, 16), 0.6);
+      addRoofDetail(leftA, leftB, leftC, leftD, color);
+      addRoofDetail(rightA, rightB, leftC, leftD, color);
+      addPoly([[xm - 0.03, ry0, zBase + height], [xm - 0.03, ry1, zBase + height], [xm + 0.03, ry1, zBase + height + 0.025], [xm + 0.03, ry0, zBase + height + 0.025]], tintColor(color, 26), 0.68, false);
       addPoly([[x0, y0, zBase], [x1, y0, zBase], [xm, y0, zBase + height]], tintColor(wallAlt, -10), 0.15);
       addPoly([[x0, y1, zBase], [x1, y1, zBase], [xm, y1, zBase + height]], tintColor(wallAlt, -16), 0.15);
     }
@@ -362,10 +425,19 @@ export function renderProceduralBuilding(
     const xm0 = x0 + (x1 - x0) * 0.26;
     const xm1 = x0 + (x1 - x0) * 0.74;
     const ym = (y0 + y1) / 2;
-    addPoly([[rx0, ry0, zBase], [rx1, ry0, zBase], [xm1, ym, zBase + height], [xm0, ym, zBase + height]], tintColor(color, -8), 0.6);
-    addPoly([[rx0, ry1, zBase], [rx1, ry1, zBase], [xm1, ym, zBase + height], [xm0, ym, zBase + height]], tintColor(color, 18), 0.6);
-    addPoly([[rx0, ry0, zBase], [rx0, ry1, zBase], [xm0, ym, zBase + height]], tintColor(color, 6), 0.55);
-    addPoly([[rx1, ry0, zBase], [rx1, ry1, zBase], [xm1, ym, zBase + height]], tintColor(color, 2), 0.55);
+    const pBackA: Pt3 = [rx0, ry0, zBase];
+    const pBackB: Pt3 = [rx1, ry0, zBase];
+    const pFrontA: Pt3 = [rx0, ry1, zBase];
+    const pFrontB: Pt3 = [rx1, ry1, zBase];
+    const r0: Pt3 = [xm0, ym, zBase + height];
+    const r1: Pt3 = [xm1, ym, zBase + height];
+    addPoly([pBackA, pBackB, r1, r0], tintColor(color, -8), 0.6);
+    addPoly([pFrontA, pFrontB, r1, r0], tintColor(color, 18), 0.6);
+    addPoly([pBackA, pFrontA, r0], tintColor(color, 6), 0.55);
+    addPoly([pBackB, pFrontB, r1], tintColor(color, 2), 0.55);
+    addRoofDetail(pBackA, pBackB, r1, r0, color);
+    addRoofDetail(pFrontA, pFrontB, r1, r0, color);
+    addPoly([[xm0, ym - 0.03, zBase + height], [xm1, ym - 0.03, zBase + height], [xm1, ym + 0.03, zBase + height + 0.025], [xm0, ym + 0.03, zBase + height + 0.025]], tintColor(color, 28), 0.68, false);
   };
 
   const addPyramidRoof = (mx: number, my: number, span: number, zBase: number, height: number, color: string) => {
@@ -461,10 +533,45 @@ export function renderProceduralBuilding(
     );
   };
 
-  // Ground contact shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.24)';
+  const addGardenBed = (x0: number, x1: number, y0: number, y1: number, zBase = 0) => {
+    addBox(x0, x1, y0, y1, zBase, zBase + 0.08, { wall: tintColor(stone, -10), top: '#3c2a1b', windows: false, extra: 0.95 });
+    const lenX = x1 - x0;
+    const lenY = y1 - y0;
+    const alongX = lenX >= lenY;
+    const count = Math.max(2, Math.floor((alongX ? lenX : lenY) / 0.14));
+    for (let i = 0; i < count; i++) {
+      const f = (i + 0.5) / count;
+      const hx = alongX ? x0 + lenX * f : (x0 + x1) * 0.5;
+      const hy = alongX ? (y0 + y1) * 0.5 : y0 + lenY * f;
+      addBox(hx - 0.055, hx + 0.055, hy - 0.055, hy + 0.055, zBase + 0.08, zBase + 0.19, {
+        wall: i % 2 ? pal.foliageCol : tintColor(pal.foliageCol, 14),
+        top: tintColor(pal.foliageCol, 22),
+        windows: false,
+        extra: 1.08,
+      });
+      const flCol = pal.flowers[i % pal.flowers.length];
+      addPoly(
+        [
+          [hx - 0.025, hy - 0.025, zBase + 0.2],
+          [hx + 0.025, hy - 0.025, zBase + 0.2],
+          [hx + 0.025, hy + 0.025, zBase + 0.2],
+          [hx - 0.025, hy + 0.025, zBase + 0.2],
+        ],
+        flCol,
+        1.14,
+        false
+      );
+    }
+  };
+
+  // Two-layer ground contact + ambient directional shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.16)';
   ctx.beginPath();
-  ctx.ellipse(cx + 5, cy + 3, isSingleTile ? 82 : 104, isSingleTile ? 32 : 44, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx + 9, cy + 5, isSingleTile ? 88 : 112, isSingleTile ? 36 : 49, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.26)';
+  ctx.beginPath();
+  ctx.ellipse(cx + 3, cy + 2, isSingleTile ? 78 : 100, isSingleTile ? 30 : 41, 0, 0, Math.PI * 2);
   ctx.fill();
 
   if (type === 'clubhouse') {
@@ -476,6 +583,8 @@ export function renderProceduralBuilding(
     addPyramidRoof(0.48, -0.09, 0.28, 1.32 + 0.78, 0.42, roofMain);
     addSignage(0, 0.7 + 0.02, 1.32 - 0.3, 0.36, 0.15, trim);
     addPorch(-0.92 + 0.1, 0.92 - 0.1, 0.7, 0, 0.34, 0.48);
+    addGardenBed(-0.88, -0.28, 0.7 + 0.34, 0.7 + 0.48);
+    addGardenBed(0.28, 0.88, 0.7 + 0.34, 0.7 + 0.48);
     addChimney(-0.58, -0.18, 1.32 + 0.3, 0.13, 0.5);
   } else if (type === 'proshop') {
     addBox(-0.8, 0.72, -0.55, 0.56, 0, 1.02, { doors: true, frontCovered: true, coverHeight: 0.96 });
@@ -483,6 +592,7 @@ export function renderProceduralBuilding(
     addBox(0.68, 0.95, -0.42, 0.34, 0, 0.72, { wall: wallAlt, top: roofMain, windows: true });
     addSignage(0.22, 0.56 + 0.02, 1.02 - 0.12, 0.3, 0.1, trim);
     addPorch(-0.8 + 0.08, 0.72 - 0.12, 0.56, 0, 0.3, 0.4);
+    addGardenBed(0.72, 0.96, 0.34, 0.48);
     addChimney(-0.42, 0.12, 1.02 + 0.26, 0.1, 0.4);
   } else if (type === 'snackbar') {
     addBox(-0.52, 0.54, -0.4, 0.4, 0, 0.82, { doors: true, frontCovered: true, coverHeight: 0.84 });
@@ -490,6 +600,7 @@ export function renderProceduralBuilding(
     addAwning(-0.52 + 0.04, 0.54 - 0.04, 0.4 + 0.02, 0.82 - 0.12, 0.3, pal.awningA, pal.awningB);
     addSignage(0.02, 0.4 + 0.025, 0.82 - 0.08, 0.32, 0.08, trim);
     addBox(-0.72, -0.54, -0.24, 0.3, 0, 0.45, { wall: wallAlt, top: roofMain, windows: false });
+    addGardenBed(-0.5, -0.18, 0.4 + 0.03, 0.4 + 0.16);
   } else if (type === 'hotel') {
     addBox(-0.95, 0.95, -0.7, 0.68, 0, 2.18, { doors: true, frontCovered: true, coverHeight: 0.98, floorH: 0.74 });
     addHipRoof(-0.95, 0.95, -0.7, 0.68, 2.18, 0.48, 0.12, roofMain);
@@ -513,6 +624,8 @@ export function renderProceduralBuilding(
       extra: 1.45,
     });
     addSignage(0, 0.68 + 0.335, 0.8, 0.38, 0.12, trim);
+    addGardenBed(-0.92, -0.42, 0.68 + 0.03, 0.68 + 0.18);
+    addGardenBed(0.42, 0.92, 0.68 + 0.03, 0.68 + 0.18);
     addChimney(-0.5, -0.2, 2.18 + 0.28, 0.13, 0.42);
     addChimney(0.52, -0.22, 2.18 + 0.28, 0.13, 0.42);
   } else if (type === 'marina') {
@@ -607,6 +720,7 @@ export function renderProceduralBuilding(
     addGableRoof(-0.58, 0.56, -0.44, 0.42, 0.92, 0.42, 'y', 0.1, roofMain);
     addBox(-0.8, -0.58, -0.22, 0.22, 0, 0.62, { wall: wallAlt, top: roofMain, windows: false });
     addPorch(-0.58 + 0.05, 0.56 - 0.1, 0.42, 0, 0.25, 0.38);
+    addGardenBed(-0.52, 0.46, 0.42 + 0.26, 0.42 + 0.38);
     addChimney(0.3, -0.1, 0.92 + 0.24, 0.11, 0.44);
     addBox(-0.54, -0.34, 0.42 + 0.02, 0.42 + 0.1, 0.06, 0.2, { wall: tintColor(wood, 4), top: trim, windows: false });
   } else if (type === 'castle') {
@@ -642,6 +756,8 @@ export function renderProceduralBuilding(
         });
       }
     }
+    addGardenBed(-0.68, -0.22, 0.72 + 0.02, 0.72 + 0.14);
+    addGardenBed(0.22, 0.68, 0.72 + 0.02, 0.72 + 0.14);
     addPoly([[-0.13, 0.72 + 0.012, 0], [0.13, 0.72 + 0.012, 0], [0.13, 0.72 + 0.012, 0.48], [-0.13, 0.72 + 0.012, 0.48]], tintColor(wood, -22), 0.1, false);
   } else if (type === 'casino') {
     addBox(-0.9, 0.9, -0.65, 0.65, 0, 1.58, { doors: true, frontCovered: true, coverHeight: 0.96, floorH: 0.68 });
@@ -654,6 +770,8 @@ export function renderProceduralBuilding(
     }
     addBox(-0.3, 0.3, 0.65 + 0.02, 0.65 + 0.35, 0.78, 0.86, { wall: tintColor(trim, 6), top: tintColor(trim, 22), windows: false, extra: 1.45 });
     addSignage(0, 0.65 + 0.36, 0.86, 0.4, 0.12, tintColor(trim, 6));
+    addGardenBed(-0.84, -0.34, 0.65 + 0.02, 0.65 + 0.15);
+    addGardenBed(0.34, 0.84, 0.65 + 0.02, 0.65 + 0.15);
     for (const px of [-0.7, 0.7]) {
       addBox(px - 0.05, px + 0.05, 0.65 + 0.02, 0.65 + 0.1, 0, 0.7, { wall: trim, top: tintColor(trim, 15), windows: false });
     }

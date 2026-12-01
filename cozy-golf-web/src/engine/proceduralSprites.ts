@@ -96,15 +96,15 @@ class ProceduralSpriteStore {
     tctx.fillRect(0, 0, S, S);
 
     if (terrain !== 'path') {
-      for (let i = 0; i < 28; i++) {
+      for (let i = 0; i < 38; i++) {
         const cx = hash2d(i, 41, v + 3) * S;
         const cy = hash2d(i, 42, v + 7) * S;
-        const rad = 24 + hash2d(i, 43, v + 11) * 44;
-        const mCol = i % 2 === 0 ? shadeHex(baseCol, 10) : shadeHex(baseCol, -10);
+        const rad = 20 + hash2d(i, 43, v + 11) * 46;
+        const mCol = i % 2 === 0 ? shadeHex(baseCol, 12) : shadeHex(baseCol, -12);
         const grad = tctx.createRadialGradient(cx, cy, 2, cx, cy, rad);
         grad.addColorStop(0, mCol);
         grad.addColorStop(1, 'rgba(0,0,0,0)');
-        tctx.globalAlpha = terrain === 'green' ? 0.14 : 0.22;
+        tctx.globalAlpha = terrain === 'green' ? 0.16 : 0.24;
         tctx.fillStyle = grad;
         for (const ox of [-S, 0, S]) {
           for (const oy of [-S, 0, S]) {
@@ -120,163 +120,237 @@ class ProceduralSpriteStore {
     }
 
     if (terrain === 'fairway' || terrain === 'green' || terrain === 'tee') {
-      const light = shadeHex(baseCol, 16);
-      const mid = shadeHex(baseCol, 8);
-      const dark = shadeHex(baseCol, -14);
-      tctx.globalAlpha = terrain === 'green' ? 0.09 : 0.11;
-      for (let y = 0; y < S; y += 6) {
-        tctx.fillStyle = (y / 6) % 2 === 0 ? '#ffffff' : '#0b2210';
-        tctx.fillRect(0, y, S, 2);
+      const light = shadeHex(baseCol, 18);
+      const mid = shadeHex(baseCol, 9);
+      const dark = shadeHex(baseCol, -16);
+      // Soft roller-sheen bands + subtle cross-cut plaid sheen on greens
+      tctx.globalAlpha = terrain === 'green' ? 0.1 : 0.12;
+      for (let y = 0; y < S; y += 8) {
+        tctx.fillStyle = (y / 8) % 2 === 0 ? '#ffffff' : '#08200d';
+        tctx.fillRect(0, y, S, 3);
       }
-      const bladeCount = terrain === 'green' ? 1100 : 950;
+      if (terrain === 'green') {
+        tctx.globalAlpha = 0.055;
+        for (let x = 0; x < S; x += 16) {
+          tctx.fillStyle = (x / 16) % 2 === 0 ? '#ffffff' : '#0b2612';
+          tctx.fillRect(x, 0, 8, S);
+        }
+      }
+      const bladeCount = terrain === 'green' ? 1800 : 1500;
       for (let i = 0; i < bladeCount; i++) {
         const bx = hash2d(i, 1, v + 11) * S;
         const by = hash2d(i, 2, v + 17) * S;
-        const bh = terrain === 'green' ? 2.2 : 3.4;
-        const lean = (hash2d(i, 3, v + 23) - 0.5) * 1.6;
-        tctx.strokeStyle = i % 3 === 0 ? light : i % 3 === 1 ? mid : dark;
-        tctx.globalAlpha = terrain === 'green' ? 0.16 : 0.22;
+        const bh = (terrain === 'green' ? 2.1 : 3.2) + hash2d(i, 4, v) * 1.4;
+        const lean = (hash2d(i, 3, v + 23) - 0.5) * 1.8;
+        tctx.strokeStyle = i % 4 === 0 ? light : i % 4 === 1 ? mid : dark;
+        tctx.globalAlpha = terrain === 'green' ? 0.17 : 0.24;
         tctx.lineWidth = 1;
         tctx.beginPath();
         tctx.moveTo(bx, by);
         tctx.lineTo(bx + lean, by - bh);
         tctx.stroke();
+        if (i % 19 === 0) {
+          tctx.fillStyle = '#f5ffdc';
+          tctx.globalAlpha = terrain === 'green' ? 0.24 : 0.16;
+          tctx.fillRect(bx + lean, by - bh, 1.1, 1.1);
+        }
       }
       tctx.globalAlpha = 1;
     } else if (terrain === 'rough' || terrain === 'deep_rough') {
-      const dark = shadeHex(baseCol, -22);
-      const shadow = shadeHex(baseCol, -34);
-      const tip = shadeHex(baseCol, 18);
-      const dryTip = theme === 'links' ? '#c9b86c' : theme === 'desert' ? '#dfba84' : shadeHex(baseCol, 28);
-      const tufts = terrain === 'deep_rough' ? 520 : 360;
+      const dark = shadeHex(baseCol, -24);
+      const shadow = shadeHex(baseCol, -36);
+      const tip = shadeHex(baseCol, 20);
+      const dryTip = theme === 'links' ? '#d4c372' : theme === 'desert' ? '#e5c188' : shadeHex(baseCol, 30);
+      const tufts = terrain === 'deep_rough' ? 680 : 480;
       for (let i = 0; i < tufts; i++) {
         const bx = hash2d(i, 3, v + 31) * S;
         const by = hash2d(i, 4, v + 37) * S;
-        const h = (terrain === 'deep_rough' ? 6.5 : 4.5) + hash2d(i, 5, v) * 3.5;
+        const h = (terrain === 'deep_rough' ? 6.8 : 4.6) + hash2d(i, 5, v) * 3.8;
         tctx.fillStyle = shadow;
-        tctx.globalAlpha = 0.24;
+        tctx.globalAlpha = 0.26;
         tctx.beginPath();
-        tctx.ellipse(bx, by + 1, 3.2, 1.5, 0, 0, Math.PI * 2);
+        tctx.ellipse(bx, by + 1, 3.6, 1.6, 0, 0, Math.PI * 2);
         tctx.fill();
-        tctx.lineWidth = 1.1;
+        tctx.lineWidth = 1.15;
         for (let k = -1; k <= 1; k++) {
-          tctx.strokeStyle = k === 0 ? tip : i % 5 === 0 ? dryTip : dark;
-          tctx.globalAlpha = terrain === 'deep_rough' ? 0.42 : 0.3;
+          tctx.strokeStyle = k === 0 ? tip : i % 4 === 0 ? dryTip : dark;
+          tctx.globalAlpha = terrain === 'deep_rough' ? 0.44 : 0.34;
           tctx.beginPath();
           tctx.moveTo(bx + k * 1.1, by);
-          tctx.quadraticCurveTo(bx + k * 2.4, by - h * 0.6, bx + k * 3.6 + (hash2d(i, k + 9, 5) - 0.5) * 2, by - h);
+          tctx.quadraticCurveTo(bx + k * 2.5, by - h * 0.58, bx + k * 3.8 + (hash2d(i, k + 9, 5) - 0.5) * 2.2, by - h);
           tctx.stroke();
         }
       }
-      for (let i = 0; i < 42; i++) {
+      // Biome-specific micro ground flora & pebbles
+      for (let i = 0; i < 68; i++) {
         const px = hash2d(i, 61, v + 5) * S;
         const py = hash2d(i, 62, v + 9) * S;
-        tctx.globalAlpha = 0.32;
+        tctx.globalAlpha = 0.38;
         if (theme === 'desert') {
-          tctx.fillStyle = i % 2 === 0 ? '#a87c52' : '#ebd0a4';
+          tctx.fillStyle = i % 3 === 0 ? '#a87c52' : i % 3 === 1 ? '#ebd0a4' : '#7d6245';
           tctx.beginPath();
-          tctx.ellipse(px, py, 2.2, 1.3, 0.4, 0, Math.PI * 2);
+          tctx.ellipse(px, py, 2.4, 1.4, hash2d(i, 63, 2) * 2, 0, Math.PI * 2);
           tctx.fill();
         } else if (theme === 'links') {
-          tctx.fillStyle = i % 3 === 0 ? '#a87bc7' : '#d6c17c';
-          tctx.fillRect(px, py, 1.8, 1.8);
-        } else {
-          tctx.fillStyle = i % 4 === 0 ? '#f7f5dc' : '#d4eb8f';
+          tctx.fillStyle = i % 3 === 0 ? '#b27fd4' : i % 3 === 1 ? '#e2cb74' : '#7ea862';
           tctx.beginPath();
-          tctx.arc(px, py, 1.1, 0, Math.PI * 2);
+          tctx.arc(px, py, 1.4, 0, Math.PI * 2);
+          tctx.fill();
+        } else if (theme === 'tropical') {
+          tctx.fillStyle = i % 4 === 0 ? '#fff3b0' : i % 3 === 0 ? '#ff7b9c' : '#58c963';
+          tctx.beginPath();
+          tctx.arc(px, py, 1.3, 0, Math.PI * 2);
+          tctx.fill();
+        } else {
+          tctx.fillStyle = i % 5 === 0 ? '#fffbe6' : i % 3 === 0 ? '#ffe066' : '#c9eb86';
+          tctx.beginPath();
+          tctx.arc(px, py, 1.25, 0, Math.PI * 2);
           tctx.fill();
         }
       }
       tctx.globalAlpha = 1;
     } else if (terrain === 'sand') {
-      const hi = shadeHex(baseCol, 20);
-      const lo = shadeHex(baseCol, -20);
-      const grain = shadeHex(baseCol, -32);
-      for (let y = 4; y < S; y += 8) {
+      const hi = shadeHex(baseCol, 24);
+      const lo = shadeHex(baseCol, -24);
+      const grain = shadeHex(baseCol, -36);
+      for (let y = 4; y < S; y += 7) {
         tctx.strokeStyle = lo;
-        tctx.globalAlpha = 0.24;
-        tctx.lineWidth = 1.4;
+        tctx.globalAlpha = 0.28;
+        tctx.lineWidth = 1.5;
         tctx.beginPath();
         tctx.moveTo(0, y);
-        tctx.bezierCurveTo(S * 0.25, y + 3, S * 0.75, y - 3, S, y);
+        tctx.bezierCurveTo(S * 0.25, y + 3.2, S * 0.75, y - 3.2, S, y);
         tctx.stroke();
         tctx.strokeStyle = hi;
-        tctx.globalAlpha = 0.28;
-        tctx.lineWidth = 1.1;
+        tctx.globalAlpha = 0.34;
+        tctx.lineWidth = 1.15;
         tctx.beginPath();
-        tctx.moveTo(0, y - 1.6);
-        tctx.bezierCurveTo(S * 0.25, y + 1.4, S * 0.75, y - 4.6, S, y - 1.6);
+        tctx.moveTo(0, y - 1.5);
+        tctx.bezierCurveTo(S * 0.25, y + 1.7, S * 0.75, y - 4.7, S, y - 1.5);
         tctx.stroke();
       }
-      for (let i = 0; i < 900; i++) {
+      for (let i = 0; i < 1250; i++) {
         const sx = hash2d(i, 7, v + 53) * S;
         const sy = hash2d(i, 8, v + 59) * S;
-        tctx.fillStyle = i % 5 === 0 ? '#ffffff' : i % 2 === 0 ? hi : grain;
-        tctx.globalAlpha = i % 5 === 0 ? 0.26 : 0.22;
+        tctx.fillStyle = i % 7 === 0 ? '#ffffff' : i % 2 === 0 ? hi : grain;
+        tctx.globalAlpha = i % 7 === 0 ? 0.32 : 0.24;
         tctx.fillRect(sx, sy, 1.4, 1.4);
       }
       tctx.globalAlpha = 1;
     } else if (terrain === 'path') {
-      const mortar = shadeHex(baseCol, -28);
-      const pebbleLight = shadeHex(baseCol, 16);
-      const pebbleDark = shadeHex(baseCol, -52);
+      const mortar = shadeHex(baseCol, -34);
+      const pebbleLight = shadeHex(baseCol, 18);
+      const pebbleDark = shadeHex(baseCol, -46);
       tctx.fillStyle = mortar;
       tctx.fillRect(0, 0, S, S);
-      for (let i = 0; i < 760; i++) {
+      // Flagstone cobble grid with staggered seamless courses
+      const rows = 12;
+      const rowH = S / rows;
+      for (let r = 0; r < rows; r++) {
+        const cols = 10;
+        const colW = S / cols;
+        const rowOff = (r & 1) * (colW * 0.5);
+        for (let cIdx = -1; cIdx <= cols; cIdx++) {
+          const sx = cIdx * colW + rowOff + (hash2d(cIdx + 4, r, 1) - 0.5) * 2.2;
+          const sy = r * rowH + (hash2d(cIdx + 4, r, 2) - 0.5) * 1.4;
+          const sw = colW - 2.6;
+          const sh = rowH - 2.4;
+          const tone = Math.round((hash2d(cIdx + 9, r, v + 3) - 0.5) * 24);
+          tctx.fillStyle = shadeHex(baseCol, tone);
+          tctx.globalAlpha = 0.92;
+          tctx.beginPath();
+          tctx.roundRect(sx + 1.2, sy + 1.1, sw, sh, 3.2);
+          tctx.fill();
+          tctx.strokeStyle = pebbleLight;
+          tctx.globalAlpha = 0.35;
+          tctx.lineWidth = 0.9;
+          tctx.beginPath();
+          tctx.moveTo(sx + 2.5, sy + sh);
+          tctx.lineTo(sx + 2.5, sy + 2.2);
+          tctx.lineTo(sx + sw, sy + 2.2);
+          tctx.stroke();
+        }
+      }
+      for (let i = 0; i < 650; i++) {
         const gx = hash2d(i, 17, v + 71) * S;
         const gy = hash2d(i, 18, v + 79) * S;
-        const gr = 0.7 + hash2d(i, 19, v + 83) * 1.8;
+        const gr = 0.7 + hash2d(i, 19, v + 83) * 1.4;
         tctx.fillStyle = i % 3 === 0 ? pebbleLight : i % 3 === 1 ? pebbleDark : 'rgba(255,255,255,0.22)';
-        tctx.globalAlpha = 0.18 + hash2d(i, 20, v + 89) * 0.18;
+        tctx.globalAlpha = 0.22;
         tctx.beginPath();
         tctx.ellipse(gx, gy, gr, gr * 0.62, hash2d(i, 21, 3) * 3, 0, Math.PI * 2);
         tctx.fill();
       }
       tctx.globalAlpha = 1;
     } else if (terrain === 'flower') {
-      tctx.fillStyle = '#3c2c1e';
-      tctx.globalAlpha = 0.45;
+      tctx.fillStyle = '#38281b';
+      tctx.globalAlpha = 0.52;
       tctx.fillRect(0, 0, S, S);
-      for (let i = 0; i < 480; i++) {
+      for (let i = 0; i < 620; i++) {
         const lx = hash2d(i, 13, 3) * S;
         const ly = hash2d(i, 14, 7) * S;
-        tctx.fillStyle = i % 3 === 0 ? '#2b5e28' : i % 3 === 1 ? '#3e7d34' : '#4f3a26';
-        tctx.globalAlpha = 0.4;
+        tctx.fillStyle = i % 4 === 0 ? '#275c24' : i % 4 === 1 ? '#3c8033' : i % 4 === 2 ? '#59a648' : '#4a3521';
+        tctx.globalAlpha = 0.48;
         tctx.beginPath();
-        tctx.ellipse(lx, ly, 3.2, 2, hash2d(i, 15, 2) * 3, 0, Math.PI * 2);
+        tctx.ellipse(lx, ly, 3.6, 2.2, hash2d(i, 15, 2) * 3, 0, Math.PI * 2);
+        tctx.fill();
+      }
+      const petals = ['#ff5d8f', '#ffd166', '#ff9f43', '#c77dff', '#ffffff'];
+      for (let i = 0; i < 95; i++) {
+        const fx = hash2d(i, 31, v + 2) * S;
+        const fy = hash2d(i, 32, v + 5) * S;
+        tctx.globalAlpha = 0.72;
+        tctx.fillStyle = petals[i % petals.length];
+        tctx.beginPath();
+        tctx.arc(fx, fy, 1.8, 0, Math.PI * 2);
         tctx.fill();
       }
       tctx.globalAlpha = 1;
     } else if (terrain === 'rock') {
-      for (let i = 0; i < 240; i++) {
+      for (let i = 0; i < 320; i++) {
         const rx = hash2d(i, 15, 19) * S;
         const ry = hash2d(i, 16, 23) * S;
-        const rw = 6 + hash2d(i, 17, 29) * 14;
-        const rh = 4 + hash2d(i, 18, 31) * 9;
-        tctx.fillStyle = i % 2 === 0 ? shadeHex(baseCol, 20) : shadeHex(baseCol, -24);
-        tctx.globalAlpha = 0.28;
+        const rw = 6 + hash2d(i, 17, 29) * 15;
+        const rh = 4 + hash2d(i, 18, 31) * 10;
+        tctx.fillStyle = i % 3 === 0 ? shadeHex(baseCol, 22) : i % 3 === 1 ? shadeHex(baseCol, -26) : '#576b4c';
+        tctx.globalAlpha = i % 3 === 2 ? 0.16 : 0.32;
         tctx.beginPath();
         tctx.moveTo(rx, ry);
         tctx.lineTo(rx + rw, ry + 2);
-        tctx.lineTo(rx + rw * 0.7, ry + rh);
+        tctx.lineTo(rx + rw * 0.72, ry + rh);
         tctx.closePath();
         tctx.fill();
+        if (i % 4 === 0) {
+          tctx.strokeStyle = shadeHex(baseCol, 34);
+          tctx.lineWidth = 0.8;
+          tctx.beginPath();
+          tctx.moveTo(rx, ry);
+          tctx.lineTo(rx + rw, ry + 2);
+          tctx.stroke();
+        }
       }
       tctx.globalAlpha = 1;
     } else if (terrain === 'water') {
-      const hi = shadeHex(baseCol, 24);
-      const lo = shadeHex(baseCol, -18);
-      for (let i = 0; i < 46; i++) {
+      const hi = shadeHex(baseCol, 28);
+      const lo = shadeHex(baseCol, -22);
+      for (let i = 0; i < 72; i++) {
         const wx = hash2d(i, 81, v + 13) * S;
         const wy = hash2d(i, 82, v + 19) * S;
-        const rx = 10 + hash2d(i, 83, v) * 20;
-        const ry = rx * 0.45;
+        const rx = 10 + hash2d(i, 83, v) * 22;
+        const ry = rx * 0.44;
         tctx.strokeStyle = i % 2 === 0 ? hi : lo;
         tctx.lineWidth = 1.4;
-        tctx.globalAlpha = 0.16;
+        tctx.globalAlpha = 0.2;
         tctx.beginPath();
-        tctx.ellipse(wx, wy, rx, ry, (hash2d(i, 84, v) - 0.5) * 0.5, 0, Math.PI * 2);
+        tctx.ellipse(wx, wy, rx, ry, (hash2d(i, 84, v) - 0.5) * 0.55, 0, Math.PI * 2);
         tctx.stroke();
+        if (i % 6 === 0) {
+          tctx.fillStyle = '#e8fcff';
+          tctx.globalAlpha = 0.26;
+          tctx.beginPath();
+          tctx.arc(wx + rx * 0.35, wy - ry * 0.2, 1.3, 0, Math.PI * 2);
+          tctx.fill();
+        }
       }
       tctx.globalAlpha = 1;
     }
@@ -580,13 +654,25 @@ class ProceduralSpriteStore {
       ctx.closePath();
       ctx.fill();
 
-      ctx.strokeStyle = 'rgba(92, 72, 48, 0.25)';
+      ctx.strokeStyle = 'rgba(92, 72, 48, 0.34)';
       ctx.lineWidth = 1;
-      for (let y = 14; y < 86; y += 12) {
+      for (let y = 12; y < 88; y += 9) {
         const w = 26 - (y / 92) * 11;
         ctx.beginPath();
         ctx.ellipse(cx, gy - y, w, w * 0.28, 0, 0, Math.PI);
         ctx.stroke();
+      }
+      // Stone masonry joint ticks
+      for (let row = 0; row < 7; row++) {
+        const yy = gy - 16 - row * 10;
+        const ww = 23 - row * 1.4;
+        for (let b = -2; b <= 2; b++) {
+          const bx = cx + b * (ww * 0.34) + (row % 2 ? 3 : -2);
+          ctx.beginPath();
+          ctx.moveTo(bx, yy);
+          ctx.lineTo(bx, yy + 6);
+          ctx.stroke();
+        }
       }
 
       ctx.fillStyle = '#785231';
@@ -596,25 +682,49 @@ class ProceduralSpriteStore {
       ctx.ellipse(cx, gy - 45, 26, 10, 0, Math.PI, 0, true);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = '#52361d';
-      ctx.lineWidth = 1.4;
+      // Gallery railing spindles
+      ctx.strokeStyle = '#d9c096';
+      ctx.lineWidth = 1.1;
+      for (let bx = -22; bx <= 22; bx += 6) {
+        const by = gy - 46 + Math.cos((bx / 26) * 1.2) * 5;
+        ctx.beginPath();
+        ctx.moveTo(cx + bx, by + 3);
+        ctx.lineTo(cx + bx, by - 4);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#e8d2ab';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.ellipse(cx, gy - 49, 25, 9.5, 0, 0.1, Math.PI - 0.1);
       ctx.stroke();
 
       ctx.fillStyle = '#3d2718';
       ctx.beginPath();
-      ctx.roundRect(cx - 6, gy - 22, 12, 23, [6, 6, 0, 0]);
+      ctx.roundRect(cx - 6.5, gy - 23, 13, 24, [6, 6, 0, 0]);
       ctx.fill();
-      ctx.strokeStyle = '#b59a74';
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = '#c4a678';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.strokeStyle = '#5c3c24';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx, gy - 21);
+      ctx.lineTo(cx, gy + 1);
       ctx.stroke();
 
       ctx.fillStyle = '#2d3f4a';
-      ctx.fillRect(cx - 4, gy - 68, 8, 11);
+      ctx.fillRect(cx - 4.5, gy - 69, 9, 12);
+      ctx.fillStyle = 'rgba(255, 224, 130, 0.45)';
+      ctx.fillRect(cx - 3.5, gy - 68, 7, 10);
       ctx.strokeStyle = '#f2ead8';
       ctx.lineWidth = 1.2;
-      ctx.strokeRect(cx - 4, gy - 68, 8, 11);
+      ctx.strokeRect(cx - 4.5, gy - 69, 9, 12);
+      ctx.beginPath();
+      ctx.moveTo(cx, gy - 69);
+      ctx.lineTo(cx, gy - 57);
+      ctx.moveTo(cx - 4.5, gy - 63);
+      ctx.lineTo(cx + 4.5, gy - 63);
+      ctx.stroke();
 
       const capG = ctx.createLinearGradient(cx - 18, gy - 102, cx + 18, gy - 102);
       capG.addColorStop(0, '#9c5136');
@@ -691,8 +801,14 @@ class ProceduralSpriteStore {
       ctx.ellipse(cx, gy - 113, 16, 6.5, 0, 0, Math.PI * 2);
       ctx.stroke();
 
+      ctx.strokeStyle = '#d8a648';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(cx, gy - 114, 16, 6.5, 0, 0, Math.PI);
+      ctx.stroke();
+
       const lanG = ctx.createRadialGradient(cx, gy - 120, 2, cx, gy - 120, 12);
-      lanG.addColorStop(0, '#fff9c4');
+      lanG.addColorStop(0, '#fffce0');
       lanG.addColorStop(0.6, '#ffd859');
       lanG.addColorStop(1, '#c98a1c');
       ctx.fillStyle = lanG;
@@ -705,6 +821,8 @@ class ProceduralSpriteStore {
       ctx.lineTo(cx - 3, gy - 110);
       ctx.moveTo(cx + 3, gy - 127);
       ctx.lineTo(cx + 3, gy - 110);
+      ctx.moveTo(cx - 9, gy - 118.5);
+      ctx.lineTo(cx + 9, gy - 118.5);
       ctx.stroke();
 
       ctx.fillStyle = '#b82e2a';
@@ -720,6 +838,10 @@ class ProceduralSpriteStore {
       ctx.moveTo(cx, gy - 143);
       ctx.lineTo(cx, gy - 151);
       ctx.stroke();
+      ctx.fillStyle = '#ffe588';
+      ctx.beginPath();
+      ctx.arc(cx, gy - 152, 2.2, 0, Math.PI * 2);
+      ctx.fill();
 
       this.propSprites.set(key, c);
       return c;
@@ -807,28 +929,55 @@ class ProceduralSpriteStore {
       poly([[cx - 10, gy - 76], [cx - 2, gy - 72], [cx - 2, gy - 82], [cx - 10, gy - 86]], '#f2ebd9');
       poly([[cx - 2, gy - 72], [cx + 6, gy - 76], [cx + 6, gy - 86], [cx - 2, gy - 82]], '#d6ceba');
       poly([[cx - 12, gy - 86], [cx - 2, gy - 81], [cx + 8, gy - 86], [cx - 2, gy - 95]], '#574942');
+      // Hay-loft window & copper weathervane
+      poly([[cx - 18, gy - 44], [cx - 10, gy - 40], [cx - 10, gy - 50], [cx - 18, gy - 54]], '#47281c', '#f5efe0', 1.2);
+      ctx.strokeStyle = '#e6c253';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(cx - 2, gy - 95);
+      ctx.lineTo(cx - 2, gy - 105);
+      ctx.moveTo(cx - 7, gy - 101);
+      ctx.lineTo(cx + 4, gy - 101);
+      ctx.stroke();
 
       this.propSprites.set(key, c);
       return c;
     }
 
     if (prop === 'tree_cactus') {
-      drawShadow(24, 10, 12, 4);
+      drawShadow(26, 11, 12, 4);
+      // Small desert pebbles around base
+      for (const [rx, ry, rr] of [[-12, 3, 3.2], [11, 4, 2.8], [-5, 6, 2.2]] as const) {
+        ctx.fillStyle = '#9c7858';
+        ctx.beginPath();
+        ctx.ellipse(cx + rx, gy + ry, rr, rr * 0.55, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
       const drawSeg = (x: number, y: number, w: number, h: number, r: number) => {
         const grad = ctx.createLinearGradient(x, y, x + w, y);
-        grad.addColorStop(0, '#59a863');
+        grad.addColorStop(0, '#69bd73');
         grad.addColorStop(0.45, '#377d42');
-        grad.addColorStop(1, '#205229');
+        grad.addColorStop(1, '#1c4a24');
         ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.roundRect(x, y, w, h, r);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(20, 56, 26, 0.38)';
+        ctx.strokeStyle = 'rgba(20, 56, 26, 0.42)';
         ctx.lineWidth = 1.1;
         for (let rx = x + 4; rx < x + w - 2; rx += 4) {
           ctx.beginPath();
           ctx.moveTo(rx, y + 3);
           ctx.lineTo(rx, y + h - 3);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(235, 250, 210, 0.42)';
+        ctx.lineWidth = 0.8;
+        for (let sy = y + 8; sy < y + h - 6; sy += 9) {
+          ctx.beginPath();
+          ctx.moveTo(x - 1.5, sy);
+          ctx.lineTo(x + 1.5, sy - 1);
+          ctx.moveTo(x + w - 1.5, sy + 2);
+          ctx.lineTo(x + w + 1.5, sy + 1);
           ctx.stroke();
         }
       };
@@ -901,34 +1050,35 @@ class ProceduralSpriteStore {
         ctx.arc(topX + ox - 1.2, topY + oy - 1.2, 1.5, 0, Math.PI * 2);
         ctx.fill();
       }
-      const frondCount = 9;
+      const frondCount = 11;
       for (let f = 0; f < frondCount; f++) {
         const ang = (f / frondCount) * Math.PI * 2 + v * 0.28 + 0.15;
-        const reach = 46 + (f % 3) * 8;
+        const reach = 48 + (f % 3) * 8;
         const midX = topX + Math.cos(ang) * reach * 0.55;
-        const midY = topY + Math.sin(ang) * reach * 0.25 - 24;
+        const midY = topY + Math.sin(ang) * reach * 0.25 - 25;
         const endX = topX + Math.cos(ang) * reach;
-        const endY = topY + Math.sin(ang) * reach * 0.45 + 16;
-        const colDark = f % 3 === 0 ? '#277333' : f % 3 === 1 ? '#369442' : '#4db856';
-        const colLight = f % 3 === 0 ? '#3f964b' : '#6fd468';
+        const endY = topY + Math.sin(ang) * reach * 0.45 + 17;
+        const isBack = Math.sin(ang) < 0;
+        const colDark = isBack ? '#1e5c29' : f % 3 === 0 ? '#277333' : '#369442';
+        const colLight = isBack ? '#358542' : f % 3 === 0 ? '#4cb556' : '#7ae371';
 
-        for (let k = 2; k <= 14; k++) {
-          const t = k / 15;
+        for (let k = 2; k <= 17; k++) {
+          const t = k / 18;
           const fx = (1 - t) * (1 - t) * topX + 2 * (1 - t) * t * midX + t * t * endX;
           const fy = (1 - t) * (1 - t) * topY + 2 * (1 - t) * t * midY + t * t * endY;
           const leafLen = Math.sin(t * Math.PI) * 14 + 4;
           const drop = 7 + t * 8;
-          ctx.strokeStyle = t > 0.6 ? colLight : colDark;
-          ctx.lineWidth = 2.1;
+          ctx.strokeStyle = t > 0.58 ? colLight : colDark;
+          ctx.lineWidth = 2.0;
           ctx.beginPath();
           ctx.moveTo(fx, fy);
-          ctx.lineTo(fx + Math.cos(ang + 1.1) * leafLen * 0.6, fy + drop);
+          ctx.lineTo(fx + Math.cos(ang + 1.1) * leafLen * 0.62, fy + drop);
           ctx.moveTo(fx, fy);
-          ctx.lineTo(fx + Math.cos(ang - 1.1) * leafLen * 0.6, fy + drop);
+          ctx.lineTo(fx + Math.cos(ang - 1.1) * leafLen * 0.62, fy + drop);
           ctx.stroke();
         }
-        ctx.strokeStyle = '#6eb854';
-        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = '#7cd15c';
+        ctx.lineWidth = 2.1;
         ctx.beginPath();
         ctx.moveTo(topX, topY);
         ctx.quadraticCurveTo(midX, midY, endX, endY);
@@ -1107,68 +1257,76 @@ class ProceduralSpriteStore {
       return c;
     }
 
-    // Broadleaf Maple (Green & Autumn Red)
-    drawShadow(46, 20, 14, 5);
+    // Broadleaf Maple (Green & Autumn Red) — 5-layer botanical canopy & buttress roots
+    drawShadow(48, 22, 14, 5);
     const trunkG = ctx.createLinearGradient(cx - 10, gy, cx + 10, gy);
-    trunkG.addColorStop(0, '#8c623d');
-    trunkG.addColorStop(0.5, '#634227');
-    trunkG.addColorStop(1, '#3d2716');
+    trunkG.addColorStop(0, '#996d46');
+    trunkG.addColorStop(0.5, '#664428');
+    trunkG.addColorStop(1, '#3b2514');
     ctx.fillStyle = trunkG;
     ctx.beginPath();
-    ctx.moveTo(cx - 13, gy + 4);
-    ctx.quadraticCurveTo(cx - 7, gy - 14, cx - 6, gy - 52);
-    ctx.lineTo(cx + 6, gy - 52);
-    ctx.quadraticCurveTo(cx + 8, gy - 14, cx + 14, gy + 4);
+    ctx.moveTo(cx - 16, gy + 5);
+    ctx.quadraticCurveTo(cx - 8, gy - 12, cx - 6.5, gy - 54);
+    ctx.lineTo(cx + 6.5, gy - 54);
+    ctx.quadraticCurveTo(cx + 9, gy - 12, cx + 17, gy + 5);
     ctx.closePath();
     ctx.fill();
 
+    // Bark furrow highlights
+    ctx.strokeStyle = '#b5885c';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - 4, gy + 1);
+    ctx.quadraticCurveTo(cx - 3.5, gy - 22, cx - 3, gy - 46);
+    ctx.stroke();
+
     ctx.strokeStyle = '#573a22';
-    ctx.lineWidth = 4.5;
+    ctx.lineWidth = 4.6;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(cx - 2, gy - 46);
-    ctx.lineTo(cx - 18, gy - 68);
+    ctx.lineTo(cx - 20, gy - 69);
     ctx.moveTo(cx + 2, gy - 48);
-    ctx.lineTo(cx + 18, gy - 66);
+    ctx.lineTo(cx + 20, gy - 67);
     ctx.stroke();
 
     const isRed = prop === 'tree_maple_red';
     const pal = isRed
-      ? ['#6b1d12', '#9e2e1a', '#cc4822', '#eb7328', '#ffad42']
-      : ['#133d1b', '#1e5928', '#2e7d38', '#46a34c', '#72cc66'];
+      ? ['#5c170e', '#942816', '#c94320', '#eb7328', '#ffba49']
+      : ['#103618', '#1b5425', '#2d7d37', '#48ab4e', '#84db6e'];
 
     if (isRed) {
-      for (let i = 0; i < 14; i++) {
-        const lx = cx + (hash2d(i, 71, v) - 0.5) * 62;
-        const ly = gy + 2 + (hash2d(i, 72, v) - 0.5) * 18;
-        ctx.fillStyle = i % 2 === 0 ? '#eb7328' : '#cc4822';
+      for (let i = 0; i < 20; i++) {
+        const lx = cx + (hash2d(i, 71, v) - 0.5) * 68;
+        const ly = gy + 2 + (hash2d(i, 72, v) - 0.5) * 20;
+        ctx.fillStyle = i % 3 === 0 ? '#ffad42' : i % 2 === 0 ? '#eb7328' : '#b8391a';
         ctx.beginPath();
-        ctx.ellipse(lx, ly, 2.5, 1.3, hash2d(i, 73, v) * 3, 0, Math.PI * 2);
+        ctx.ellipse(lx, ly, 2.7, 1.4, hash2d(i, 73, v) * 3, 0, Math.PI * 2);
         ctx.fill();
       }
     }
 
     const canY = gy - 82;
-    const blobs = 54;
+    const blobs = 84;
     for (let i = 0; i < blobs; i++) {
       const ang = hash2d(i, 1, v + 5) * Math.PI * 2;
-      const rad = Math.pow(hash2d(i, 2, v + 9), 0.65) * 38;
+      const rad = Math.pow(hash2d(i, 2, v + 9), 0.65) * 40;
       const bx = cx + Math.cos(ang) * rad;
-      const by = canY + Math.sin(ang) * rad * 0.72 - (i / blobs) * 18;
-      const br = 10 + hash2d(i, 3, v + 13) * 10;
-      const light = (cx - bx) * 0.015 + (canY - by) * 0.018 + (i / blobs) * 0.7;
-      const ci = light < 0.05 ? 0 : light < 0.35 ? 1 : light < 0.68 ? 2 : light < 0.98 ? 3 : 4;
+      const by = canY + Math.sin(ang) * rad * 0.72 - (i / blobs) * 20;
+      const br = 8.5 + hash2d(i, 3, v + 13) * 9.5;
+      const light = (cx - bx) * 0.016 + (canY - by) * 0.019 + (i / blobs) * 0.72;
+      const ci = light < 0.06 ? 0 : light < 0.36 ? 1 : light < 0.68 ? 2 : light < 0.96 ? 3 : 4;
       ctx.fillStyle = pal[ci];
       ctx.beginPath();
       ctx.arc(bx, by, br, 0, Math.PI * 2);
       ctx.fill();
     }
-    for (let i = 0; i < 24; i++) {
-      const lx = cx - 32 + hash2d(i, 21, v) * 48;
-      const ly = canY - 36 + hash2d(i, 22, v) * 38;
+    for (let i = 0; i < 38; i++) {
+      const lx = cx - 34 + hash2d(i, 21, v) * 52;
+      const ly = canY - 38 + hash2d(i, 22, v) * 40;
       ctx.fillStyle = i % 3 === 0 ? pal[4] : pal[3];
       ctx.beginPath();
-      ctx.ellipse(lx, ly, 3.8, 2.5, hash2d(i, 23, v) * 3, 0, Math.PI * 2);
+      ctx.ellipse(lx, ly, 3.6, 2.3, hash2d(i, 23, v) * 3, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -1217,6 +1375,13 @@ class ProceduralSpriteStore {
       ctx.lineTo(cx - 24, y);
       ctx.closePath();
       ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(cx - 23.5, y);
+      ctx.lineTo(cx, y - 11.6);
+      ctx.lineTo(cx + 23.5, y);
+      ctx.stroke();
     };
 
     const biome = BIOMES[theme];

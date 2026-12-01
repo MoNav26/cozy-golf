@@ -2723,3 +2723,67 @@ input[type=range]::-moz-range-thumb {
   background:rgba(255, 252, 244, .96);
   color:#16291e;
 }
+
+/* === Categorized Dock Sub-Tabs === */
+.dock-subtabs {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:4px;
+  overflow-x:auto;
+  padding:1px 2px;
+  scrollbar-width:none;
+}
+.dock-subtabs::-webkit-scrollbar {
+  display:none;
+}
+.dock-subtab {
+  flex:0 0 auto;
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  padding:3px 9px;
+  border-radius:999px;
+  border:1px solid var(--border-subtle);
+  background:var(--bg-card);
+  color:var(--text-muted);
+  font-size:10.5px;
+  font-weight:700;
+  letter-spacing:.15px;
+  cursor:pointer;
+  transition:background .15s, border-color .15s, color .15s;
+}
+.dock-subtab:hover {
+  background:var(--bg-card-hover);
+  color:var(--text-main);
+  border-color:rgba(242, 209, 107, .42);
+}
+.dock-subtab.active {
+  background:rgba(242, 209, 107, .2);
+  color:var(--accent-gold);
+  border-color:var(--accent-gold);
+}
+.dock-subtab .subtab-cnt {
+  font-size:9.5px;
+  opacity:.72;
+  font-weight:800;
+}
+#app[data-theme="light"] .dock-subtab {
+  background:rgba(255, 255, 255, .66);
+  border-color:rgba(20, 48, 31, .14);
+  color:#476252;
+}
+#app[data-theme="light"] .dock-subtab:hover {
+  background:#ffffff;
+  color:#16291e;
+}
+#app[data-theme="light"] .dock-subtab.active {
+  background:rgba(242, 209, 107, .34);
+  border-color:#996a08;
+  color:#754f02;
+}
+#app[data-theme="light"] .tool-tooltip-bar {
+  background:rgba(20, 48, 31, .08);
+  border-color:rgba(20, 48, 31, .12);
+  color:#233d2e;
+}

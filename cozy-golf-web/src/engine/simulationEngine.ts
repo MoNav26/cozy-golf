@@ -1290,6 +1290,21 @@ function stepGolfers(state: GameState, dt: number): void {
           } else if (hole.ratings.archetype === 'island_green' && Math.random() < 0.5) {
             g.mood = Math.min(100, g.mood + 7);
             g.bubble = { icon: 'beauty', text: 'Whoa, island green!', ttl: 2.8 };
+          } else if (hole.ratings.archetype === 'peninsula_green' && Math.random() < 0.5) {
+            g.mood = Math.min(100, g.mood + 7);
+            g.bubble = { icon: 'beauty', text: 'Tight peninsula green!', ttl: 2.8 };
+          } else if (hole.ratings.archetype === 'double_dogleg' && Math.random() < 0.45) {
+            g.mood = Math.min(100, g.mood + 7);
+            g.bubble = { icon: 'beauty', text: 'Tricky S-curve!', ttl: 2.8 };
+          } else if (hole.ratings.archetype === 'water_carry' && Math.random() < 0.45) {
+            g.mood = Math.min(100, g.mood + 6);
+            g.bubble = { icon: 'beauty', text: 'Big carry over water!', ttl: 2.8 };
+          } else if (hole.ratings.archetype === 'bunker_gauntlet' && Math.random() < 0.45) {
+            g.mood = Math.min(100, g.mood + 6);
+            g.bubble = { icon: 'beauty', text: 'Sand traps everywhere!', ttl: 2.8 };
+          } else if (hole.ratings.archetype === 'elevated' && Math.random() < 0.45) {
+            g.mood = Math.min(100, g.mood + 6);
+            g.bubble = { icon: 'beauty', text: 'What an epic vista!', ttl: 2.8 };
           } else if (
             (hole.ratings.archetype === 'dogleg_l' || hole.ratings.archetype === 'dogleg_r') &&
             (g.personality === 'Architect' || g.personality === 'Critic' || Math.random() < 0.35)

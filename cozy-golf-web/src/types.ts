@@ -91,8 +91,13 @@ export type ToolId =
   | 'hole_tee'
   | 'hole_dogleg_l'
   | 'hole_dogleg_r'
+  | 'hole_double_dogleg'
   | 'hole_island'
+  | 'hole_peninsula_green'
+  | 'hole_water_carry'
   | 'hole_split'
+  | 'hole_bunker_gauntlet'
+  | 'hole_elevated_ridge'
   | 'hole_move_pin'
   | 'hole_pro_tee'
   | 'hole_green'
@@ -167,12 +172,25 @@ export type HoleArchetype =
   | 'classic'
   | 'dogleg_l'
   | 'dogleg_r'
+  | 'double_dogleg'
   | 'island_green'
+  | 'peninsula_green'
   | 'water_carry'
   | 'split_fairway'
+  | 'bunker_gauntlet'
   | 'elevated';
 
-export type HoleDesignTemplate = 'classic' | 'dogleg_l' | 'dogleg_r' | 'island_green' | 'split_fairway';
+export type HoleDesignTemplate =
+  | 'classic'
+  | 'dogleg_l'
+  | 'dogleg_r'
+  | 'double_dogleg'
+  | 'island_green'
+  | 'peninsula_green'
+  | 'water_carry'
+  | 'split_fairway'
+  | 'bunker_gauntlet'
+  | 'elevated_ridge';
 
 export interface HoleRatings {
   yards: number;

@@ -1,5 +1,19 @@
 import { BIOMES, BUILDING_INFO, getUnlockMessage, isToolLocked, PROP_INFO, TERRAIN_INFO } from '../data/catalog';
-import type { BiomeTheme, BuildingType, GameState, PropType, StaffRole, TerrainType } from '../types';
+import type { BiomeTheme, BuildingType, GameState, HoleDesignTemplate, PropType, StaffRole, TerrainType, ToolId } from '../types';
+
+const HOLE_TOOL_SPECS: Partial<Record<ToolId, { label: string; template: HoleDesignTemplate; cost: number }>> = {
+  hole_tee: { label: 'New Hole', template: 'classic', cost: 450 },
+  hole_green: { label: 'New Hole', template: 'classic', cost: 450 },
+  hole_dogleg_l: { label: 'Dogleg Left', template: 'dogleg_l', cost: 650 },
+  hole_dogleg_r: { label: 'Dogleg Right', template: 'dogleg_r', cost: 650 },
+  hole_double_dogleg: { label: 'S-Curve Double Dogleg', template: 'double_dogleg', cost: 750 },
+  hole_island: { label: 'Island Green', template: 'island_green', cost: 850 },
+  hole_peninsula_green: { label: 'Peninsula Green', template: 'peninsula_green', cost: 800 },
+  hole_water_carry: { label: 'Water Carry', template: 'water_carry', cost: 750 },
+  hole_split: { label: 'Split Fairway', template: 'split_fairway', cost: 650 },
+  hole_bunker_gauntlet: { label: 'Links Gauntlet', template: 'bunker_gauntlet', cost: 700 },
+  hole_elevated_ridge: { label: 'Elevated Vista', template: 'elevated_ridge', cost: 700 },
+};
 import { audioEngine, type SfxKey } from './audioEngine';
 import { captureSnapshot, pushUndoSnapshot } from './historyEngine';
 import {
@@ -263,14 +277,8 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
     return { changed: false };
   }
 
-  if (
-    tool === 'hole_tee' ||
-    tool === 'hole_dogleg_l' ||
-    tool === 'hole_dogleg_r' ||
-    tool === 'hole_island' ||
-    tool === 'hole_split' ||
-    tool === 'hole_green'
-  ) {
+  const holeSpec = HOLE_TOOL_SPECS[tool];
+  if (holeSpec) {
     if (tile.buildingId || tile.terrain === 'water' || tile.holeId) {
       audioEngine.playSfx('ui_wrong', state.settings);
       return { changed: false, message: 'Tee & Green must be placed on clear land.' };
@@ -282,20 +290,10 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
       }
       state.pendingTee = { x: tx, y: ty };
       audioEngine.playSfx('place_green', state.settings);
-      const label =
-        tool === 'hole_dogleg_l'
-          ? 'Dogleg Left'
-          : tool === 'hole_dogleg_r'
-          ? 'Dogleg Right'
-          : tool === 'hole_island'
-          ? 'Island Green'
-          : tool === 'hole_split'
-          ? 'Split Fairway'
-          : 'New Hole';
       return {
         changed: true,
         skipUndo: true,
-        message: `${label} Tee marked! Now click where you want the Green & Flag (4+ tiles away).`,
+        message: `${holeSpec.label} Tee marked! Now click where you want the Green & Flag (4+ tiles away).`,
       };
     } else {
       const dist = Math.hypot(tx - state.pendingTee.x, ty - state.pendingTee.y);
@@ -303,17 +301,7 @@ function applyBuilderToolInner(state: GameState, tx: number, ty: number): ToolAc
         audioEngine.playSfx('ui_wrong', state.settings);
         return { changed: false, message: 'Place the Green at least 4 tiles away from the Tee.' };
       }
-      const template =
-        tool === 'hole_dogleg_l'
-          ? 'dogleg_l'
-          : tool === 'hole_dogleg_r'
-          ? 'dogleg_r'
-          : tool === 'hole_island'
-          ? 'island_green'
-          : tool === 'hole_split'
-          ? 'split_fairway'
-          : 'classic';
-      const cost = template === 'classic' ? 450 : template === 'island_green' ? 850 : 650;
+      const { template, cost } = holeSpec;
       if (state.economy.cash < cost) {
         audioEngine.playSfx('ui_wrong', state.settings);
         return { changed: false, message: `Need $${cost} to construct this hole.` };

@@ -115,6 +115,42 @@ const expandedBuildingIds = new Set<string>();
 const collapsedResortGroups = new Set<string>();
 let dockCollapsed = false;
 let staffDockFilter: 'all' | StaffRole = 'all';
+const selectedSubcat: Record<ToolCategory, string> = {
+  terrain: 'all',
+  holes: 'all',
+  sculpt: 'all',
+  scenery: 'all',
+  buildings: 'all',
+  staff: 'all',
+};
+
+const DOCK_SUBCATS: Partial<Record<ToolCategory, ReadonlyArray<readonly [string, string]>>> = {
+  terrain: [
+    ['all', 'All'],
+    ['turf', 'Turf'],
+    ['hazards', 'Hazards'],
+    ['paths', 'Paths & Decor'],
+  ],
+  holes: [
+    ['all', 'All'],
+    ['layouts', 'Fairways'],
+    ['signature', 'Signature'],
+    ['edit', 'Hole Tools'],
+  ],
+  scenery: [
+    ['all', 'All'],
+    ['trees', 'Trees'],
+    ['course', 'Course & Borders'],
+    ['water', 'Bridges & Water'],
+    ['landmarks', 'Landmarks'],
+  ],
+  buildings: [
+    ['all', 'All'],
+    ['club', 'Club & Dining'],
+    ['play', 'Practice & Play'],
+    ['resort', 'Resort & VIP'],
+  ],
+};
 
 function readUiPref(key: string): string | null {
   try {
@@ -228,80 +264,86 @@ function applyAssetMode(mode: AssetMode): void {
 interface ToolItem {
   id: ToolId;
   cat: ToolCategory;
+  subcat?: string;
   label: string;
   cost: string;
   desc: string;
 }
 
 const TOOL_CATALOG: ToolItem[] = [
-  { id: 'terrain_fairway', cat: 'terrain', label: 'Fairway', cost: `$${TERRAIN_INFO.fairway.cost}`, desc: 'Mowed fairway turf — clean lie (100%) and smooth roll.' },
-  { id: 'terrain_rough', cat: 'terrain', label: 'Rough', cost: `$${TERRAIN_INFO.rough.cost}`, desc: 'Standard grass rough — slight 82% lie penalty.' },
-  { id: 'terrain_deep_rough', cat: 'terrain', label: 'Deep Rough', cost: `$${TERRAIN_INFO.deep_rough.cost}`, desc: 'Thick tall rough — 65% lie penalty & raises hole difficulty.' },
-  { id: 'terrain_fescue', cat: 'terrain', label: 'Fescue', cost: `$${TERRAIN_INFO.fescue.cost}`, desc: 'Golden windswept links fescue — harsh 56% lie & deep hazard.' },
-  { id: 'terrain_pine_straw', cat: 'terrain', label: 'Pine Straw', cost: `$${TERRAIN_INFO.pine_straw.cost}`, desc: 'Packed pine-needle floor — fast roll (86%) with 78% lie.' },
-  { id: 'terrain_sand', cat: 'terrain', label: 'Bunker', cost: `$${TERRAIN_INFO.sand.cost}`, desc: 'Auto-connecting sand trap — boosts Difficulty & Imaginativeness.' },
-  { id: 'terrain_water', cat: 'terrain', label: 'Water', cost: `$${TERRAIN_INFO.water.cost}`, desc: 'Scenic pond/lake — +3.5 Beauty & +1 penalty hazard.' },
-  { id: 'terrain_marsh', cat: 'terrain', label: 'Marsh', cost: `$${TERRAIN_INFO.marsh.cost}`, desc: 'Reedy marsh edge — walkable wetland with steep 38% recovery.' },
-  { id: 'terrain_path', cat: 'terrain', label: 'Cart Path', cost: `$${TERRAIN_INFO.path.cost}`, desc: 'Curved stone path — +45% walking speed (keeps trees intact!).' },
-  { id: 'terrain_flower', cat: 'terrain', label: 'Flowers', cost: `$${TERRAIN_INFO.flower.cost}`, desc: 'Botanical garden bed — huge +5.5 Beauty rating boost!' },
-  { id: 'terrain_rock', cat: 'terrain', label: 'Rocks', cost: `$${TERRAIN_INFO.rock.cost}`, desc: 'Natural rock outcrop — +2.2 Beauty & tough recovery lie.' },
-  { id: 'terrain_retaining_wall', cat: 'terrain', label: 'Retain Wall', cost: `$${TERRAIN_INFO.retaining_wall.cost}`, desc: 'Carved ashlar stone retaining wall (+3.0 Beauty).' },
-  { id: 'hole_tee', cat: 'holes', label: 'Classic Hole', cost: '$450', desc: 'Classic Straight Hole — click Tee, then click Green & Flag (4+ tiles away).' },
-  { id: 'hole_dogleg_l', cat: 'holes', label: 'Dogleg L', cost: '$650', desc: 'Dogleg Left — auto-routes a curving left fairway with corner bunker & trees!' },
-  { id: 'hole_dogleg_r', cat: 'holes', label: 'Dogleg R', cost: '$650', desc: 'Dogleg Right — auto-routes a curving right fairway with corner bunker & trees!' },
-  { id: 'hole_island', cat: 'holes', label: 'Island Green', cost: '$850', desc: 'Signature Island Green — surrounds the green with a lake & Stone Bridge!' },
-  { id: 'hole_split', cat: 'holes', label: 'Split Fairway', cost: '$650', desc: 'Risk/Reward Split Fairway — two routes divided by a central hazard!' },
-  { id: 'hole_move_pin', cat: 'holes', label: 'Move Pin', cost: 'Free', desc: 'Move Flagstick — click any tile on an existing green to set cup location!' },
-  { id: 'hole_pro_tee', cat: 'holes', label: 'Back Tee', cost: '$180', desc: 'Championship Back Tee — click behind any hole tee to extend yards & par!' },
-  { id: 'hole_delete', cat: 'holes', label: 'Remove Hole', cost: 'Free', desc: 'Click a Tee or Green to remove that hole.' },
+  { id: 'terrain_fairway', cat: 'terrain', subcat: 'turf', label: 'Fairway', cost: `$${TERRAIN_INFO.fairway.cost}`, desc: 'Mowed fairway turf — clean lie (100%) and smooth roll.' },
+  { id: 'terrain_rough', cat: 'terrain', subcat: 'turf', label: 'Rough', cost: `$${TERRAIN_INFO.rough.cost}`, desc: 'Standard grass rough — slight 82% lie penalty.' },
+  { id: 'terrain_deep_rough', cat: 'terrain', subcat: 'turf', label: 'Deep Rough', cost: `$${TERRAIN_INFO.deep_rough.cost}`, desc: 'Thick tall rough — 65% lie penalty & raises hole difficulty.' },
+  { id: 'terrain_fescue', cat: 'terrain', subcat: 'turf', label: 'Fescue', cost: `$${TERRAIN_INFO.fescue.cost}`, desc: 'Golden windswept links fescue — harsh 56% lie & deep hazard.' },
+  { id: 'terrain_pine_straw', cat: 'terrain', subcat: 'turf', label: 'Pine Straw', cost: `$${TERRAIN_INFO.pine_straw.cost}`, desc: 'Packed pine-needle floor — fast roll (86%) with 78% lie.' },
+  { id: 'terrain_sand', cat: 'terrain', subcat: 'hazards', label: 'Bunker', cost: `$${TERRAIN_INFO.sand.cost}`, desc: 'Auto-connecting sand trap — boosts Difficulty & Imaginativeness.' },
+  { id: 'terrain_water', cat: 'terrain', subcat: 'hazards', label: 'Water', cost: `$${TERRAIN_INFO.water.cost}`, desc: 'Scenic pond/lake — +3.5 Beauty & +1 penalty hazard.' },
+  { id: 'terrain_marsh', cat: 'terrain', subcat: 'hazards', label: 'Marsh', cost: `$${TERRAIN_INFO.marsh.cost}`, desc: 'Reedy marsh edge — walkable wetland with steep 38% recovery.' },
+  { id: 'terrain_path', cat: 'terrain', subcat: 'paths', label: 'Cart Path', cost: `$${TERRAIN_INFO.path.cost}`, desc: 'Curved stone path — +45% walking speed (keeps trees intact!).' },
+  { id: 'terrain_flower', cat: 'terrain', subcat: 'paths', label: 'Flowers', cost: `$${TERRAIN_INFO.flower.cost}`, desc: 'Botanical garden bed — huge +5.5 Beauty rating boost!' },
+  { id: 'terrain_rock', cat: 'terrain', subcat: 'paths', label: 'Rocks', cost: `$${TERRAIN_INFO.rock.cost}`, desc: 'Natural rock outcrop — +2.2 Beauty & tough recovery lie.' },
+  { id: 'terrain_retaining_wall', cat: 'terrain', subcat: 'paths', label: 'Retain Wall', cost: `$${TERRAIN_INFO.retaining_wall.cost}`, desc: 'Carved ashlar stone retaining wall (+3.0 Beauty).' },
+  { id: 'hole_tee', cat: 'holes', subcat: 'layouts', label: 'Classic Hole', cost: '$450', desc: 'Classic Straight Hole — click Tee, then click Green & Flag (4+ tiles away).' },
+  { id: 'hole_dogleg_l', cat: 'holes', subcat: 'layouts', label: 'Dogleg L', cost: '$650', desc: 'Dogleg Left — auto-routes a curving left fairway with corner bunker & trees!' },
+  { id: 'hole_dogleg_r', cat: 'holes', subcat: 'layouts', label: 'Dogleg R', cost: '$650', desc: 'Dogleg Right — auto-routes a curving right fairway with corner bunker & trees!' },
+  { id: 'hole_double_dogleg', cat: 'holes', subcat: 'layouts', label: 'S-Curve', cost: '$750', desc: 'Double Dogleg — sweeping S-curve fairway bending left then right with corner hazards!' },
+  { id: 'hole_split', cat: 'holes', subcat: 'layouts', label: 'Split Fairway', cost: '$650', desc: 'Risk/Reward Split Fairway — two routes divided by a central hazard!' },
+  { id: 'hole_island', cat: 'holes', subcat: 'signature', label: 'Island Green', cost: '$850', desc: 'Signature Island Green — surrounds the green with a lake & Stone Bridge!' },
+  { id: 'hole_peninsula_green', cat: 'holes', subcat: 'signature', label: 'Peninsula', cost: '$800', desc: 'Peninsula Green — water wraps 3 sides leaving a dramatic guarded land neck!' },
+  { id: 'hole_water_carry', cat: 'holes', subcat: 'signature', label: 'Water Carry', cost: '$750', desc: 'Forced Water Carry — lake channel across the landing zone with a side timber bridge!' },
+  { id: 'hole_bunker_gauntlet', cat: 'holes', subcat: 'signature', label: 'Links Gauntlet', cost: '$700', desc: 'Bunker Gauntlet — staggered fairway sand traps, twin green bunkers & fescue borders!' },
+  { id: 'hole_elevated_ridge', cat: 'holes', subcat: 'signature', label: 'Elevated Vista', cost: '$700', desc: 'Elevated Tee Vista — raises a +2 terraced cliffside tee overlooking the green below!' },
+  { id: 'hole_move_pin', cat: 'holes', subcat: 'edit', label: 'Move Pin', cost: 'Free', desc: 'Move Flagstick — click any tile on an existing green to set cup location!' },
+  { id: 'hole_pro_tee', cat: 'holes', subcat: 'edit', label: 'Back Tee', cost: '$180', desc: 'Championship Back Tee — click behind any hole tee to extend yards & par!' },
+  { id: 'hole_delete', cat: 'holes', subcat: 'edit', label: 'Remove Hole', cost: 'Free', desc: 'Click a Tee or Green to remove that hole.' },
   { id: 'sculpt_raise', cat: 'sculpt', label: 'Raise Hill', cost: '$35', desc: 'Elevates smooth hillside terrain (+1 level) for dramatic shots.' },
   { id: 'sculpt_lower', cat: 'sculpt', label: 'Lower Land', cost: '$35', desc: 'Carves valleys & basins (-1 level).' },
   { id: 'sculpt_level', cat: 'sculpt', label: 'Flatten', cost: '$35', desc: 'Levels the brush area to its average elevation (1×1 flattens a 3×3 patch).' },
-  { id: 'prop_tree_auto', cat: 'scenery', label: 'Biome Tree', cost: '$70–$110', desc: 'Plants a random biome-matched tree (+4 Beauty, blocks low shots).' },
-  { id: 'prop_tree_maple', cat: 'scenery', label: 'Maple', cost: `$${PROP_INFO.tree_maple.cost}`, desc: 'Lush broadleaf maple (+3.5 Beauty).' },
-  { id: 'prop_tree_maple_red', cat: 'scenery', label: 'Red Maple', cost: `$${PROP_INFO.tree_maple_red.cost}`, desc: 'Vibrant autumn maple (+4.5 Beauty).' },
-  { id: 'prop_tree_pine', cat: 'scenery', label: 'Tall Pine', cost: `$${PROP_INFO.tree_pine.cost}`, desc: 'Tall evergreen pine (+3.8 Beauty).' },
-  { id: 'prop_tree_scots', cat: 'scenery', label: 'Scots Pine', cost: `$${PROP_INFO.tree_scots.cost}`, desc: 'Windswept coastal Scots pine (+4.0 Beauty).' },
-  { id: 'prop_tree_cypress', cat: 'scenery', label: 'Cypress', cost: `$${PROP_INFO.tree_cypress.cost}`, desc: 'Slender coastal cypress (+4.8 Beauty).' },
-  { id: 'prop_tree_willow', cat: 'scenery', label: 'Willow', cost: `$${PROP_INFO.tree_willow.cost}`, desc: 'Graceful weeping willow (+5.0 Beauty).' },
-  { id: 'prop_tree_palm', cat: 'scenery', label: 'Palm', cost: `$${PROP_INFO.tree_palm.cost}`, desc: 'Swaying tropical palm (+4.2 Beauty).' },
-  { id: 'prop_tree_joshua', cat: 'scenery', label: 'Joshua Tree', cost: `$${PROP_INFO.tree_joshua.cost}`, desc: 'Sculptural Mojave Joshua tree (+4.0 Beauty).' },
-  { id: 'prop_tree_cactus', cat: 'scenery', label: 'Cactus', cost: `$${PROP_INFO.tree_cactus.cost}`, desc: 'Desert saguaro cactus (+3.6 Beauty).' },
-  { id: 'prop_shrub', cat: 'scenery', label: 'Shrub', cost: `$${PROP_INFO.shrub.cost}`, desc: 'Flowering topiary hedge shrub (+2.2 Beauty).' },
-  { id: 'prop_stone_wall', cat: 'scenery', label: 'Stone Wall', cost: `$${PROP_INFO.stone_wall.cost}`, desc: 'Classic dry-stone border wall (+2.5 Beauty).' },
-  { id: 'prop_bench', cat: 'scenery', label: 'Bench', cost: `$${PROP_INFO.bench.cost}`, desc: 'Course-side rest bench (+2.0 Beauty).' },
-  { id: 'prop_lantern', cat: 'scenery', label: 'Lantern', cost: `$${PROP_INFO.lantern.cost}`, desc: 'Wrought-iron lantern post with warm glow (+3.2 Beauty).' },
-  { id: 'prop_yardage_marker', cat: 'scenery', label: '150y Post', cost: `$${PROP_INFO.yardage_marker.cost}`, desc: 'Fairway yardage marker post & distance stone (+1.5 Beauty).' },
-  { id: 'prop_ob_stake', cat: 'scenery', label: 'OB Stake', cost: `$${PROP_INFO.ob_stake.cost}`, desc: 'Out-of-Bounds marker — balls stopping here trigger a +1 OB penalty!' },
-  { id: 'prop_bridge', cat: 'scenery', label: 'Stone Bridge', cost: `$${PROP_INFO.bridge.cost}`, desc: 'Auto-created where a path crosses water. Manual placement also works on water.' },
-  { id: 'prop_bridge_wood', cat: 'scenery', label: 'Wooden Bridge', cost: `$${PROP_INFO.bridge_wood.cost}`, desc: 'Warm timber bridge for water crossings.' },
-  { id: 'prop_bridge_rope', cat: 'scenery', label: 'Rope Bridge', cost: `$${PROP_INFO.bridge_rope.cost}`, desc: 'Simple rope-and-plank bridge for water crossings.' },
-  { id: 'prop_bridge_covered', cat: 'scenery', label: 'Covered Bridge', cost: `$${PROP_INFO.bridge_covered.cost}`, desc: 'Classic covered wooden bridge across water (+6.2 Beauty!).' },
-  { id: 'prop_sailboat', cat: 'scenery', label: 'Sailboat', cost: `$${PROP_INFO.sailboat.cost}`, desc: 'Bobbing resort sailboat on water tiles (+6.5 Beauty).' },
-  { id: 'prop_fountain', cat: 'scenery', label: 'Fountain', cost: `$${PROP_INFO.fountain.cost}`, desc: 'Animated tiered marble courtyard fountain (+8.5 Beauty).' },
-  { id: 'prop_statue', cat: 'scenery', label: 'Statue', cost: `$${PROP_INFO.statue.cost}`, desc: 'Bronze golfer monument on marble plinth (+7.5 Beauty).' },
-  { id: 'prop_gazebo', cat: 'scenery', label: 'Gazebo', cost: `$${PROP_INFO.gazebo.cost}`, desc: 'Octagonal garden pavilion (+9.0 Beauty landmark).' },
-  { id: 'prop_grandstand', cat: 'scenery', label: 'Bleachers', cost: `$${PROP_INFO.grandstand.cost}`, desc: 'Tournament spectator grandstand — huge hole rating & prestige boost!' },
-  { id: 'prop_ruins', cat: 'scenery', label: 'Ruins', cost: `$${PROP_INFO.ruins.cost}`, desc: 'Moss-covered ancient stone ruins (+12.5 Beauty landmark).' },
-  { id: 'prop_windmill', cat: 'scenery', label: 'Windmill', cost: `$${PROP_INFO.windmill.cost}`, desc: 'Animated classic Windmill landmark (+14 Beauty!).' },
-  { id: 'prop_lighthouse', cat: 'scenery', label: 'Lighthouse', cost: `$${PROP_INFO.lighthouse.cost}`, desc: 'Coastal Lighthouse with beacon (+18 Beauty!).' },
-  { id: 'prop_pagoda', cat: 'scenery', label: 'Pagoda', cost: `$${PROP_INFO.pagoda.cost}`, desc: 'Zen Pagoda landmark (+16 Beauty!).' },
-  { id: 'prop_barn', cat: 'scenery', label: 'Barn', cost: `$${PROP_INFO.barn.cost}`, desc: 'Heritage Barn landmark (+11 Beauty!).' },
-  { id: 'bldg_snackbar', cat: 'buildings', label: 'Snack Bar', cost: `$${BUILDING_INFO.snackbar.cost}`, desc: BUILDING_INFO.snackbar.description },
-  { id: 'bldg_halfway_house', cat: 'buildings', label: 'Halfway', cost: `$${BUILDING_INFO.halfway_house.cost}`, desc: BUILDING_INFO.halfway_house.description },
-  { id: 'bldg_practice_green', cat: 'buildings', label: 'Putts Green', cost: `$${BUILDING_INFO.practice_green.cost}`, desc: BUILDING_INFO.practice_green.description },
-  { id: 'bldg_proshop', cat: 'buildings', label: 'Pro Shop', cost: `$${BUILDING_INFO.proshop.cost}`, desc: BUILDING_INFO.proshop.description },
-  { id: 'bldg_cart_garage', cat: 'buildings', label: 'Cart Barn', cost: `$${BUILDING_INFO.cart_garage.cost}`, desc: BUILDING_INFO.cart_garage.description },
-  { id: 'bldg_driving_range', cat: 'buildings', label: 'Range', cost: `$${BUILDING_INFO.driving_range.cost}`, desc: BUILDING_INFO.driving_range.description },
-  { id: 'bldg_tennis_court', cat: 'buildings', label: 'Tennis', cost: `$${BUILDING_INFO.tennis_court.cost}`, desc: BUILDING_INFO.tennis_court.description },
-  { id: 'bldg_country_home', cat: 'buildings', label: 'Villa', cost: `$${BUILDING_INFO.country_home.cost}`, desc: BUILDING_INFO.country_home.description },
-  { id: 'bldg_pool_spa', cat: 'buildings', label: 'Pool & Spa', cost: `$${BUILDING_INFO.pool_spa.cost}`, desc: BUILDING_INFO.pool_spa.description },
-  { id: 'bldg_marina', cat: 'buildings', label: 'Marina', cost: `$${BUILDING_INFO.marina.cost}`, desc: BUILDING_INFO.marina.description },
-  { id: 'bldg_clubhouse', cat: 'buildings', label: 'Clubhouse', cost: `$${BUILDING_INFO.clubhouse.cost}`, desc: BUILDING_INFO.clubhouse.description },
-  { id: 'bldg_hotel', cat: 'buildings', label: 'Hotel', cost: `$${BUILDING_INFO.hotel.cost}`, desc: BUILDING_INFO.hotel.description },
-  { id: 'bldg_helipad', cat: 'buildings', label: 'Helipad', cost: `$${BUILDING_INFO.helipad.cost}`, desc: BUILDING_INFO.helipad.description },
-  { id: 'bldg_castle', cat: 'buildings', label: 'Manor', cost: `$${BUILDING_INFO.castle.cost}`, desc: BUILDING_INFO.castle.description },
-  { id: 'bldg_casino', cat: 'buildings', label: 'Casino', cost: `$${BUILDING_INFO.casino.cost}`, desc: BUILDING_INFO.casino.description },
+  { id: 'prop_tree_auto', cat: 'scenery', subcat: 'trees', label: 'Biome Tree', cost: '$70–$110', desc: 'Plants a random biome-matched tree (+4 Beauty, blocks low shots).' },
+  { id: 'prop_tree_maple', cat: 'scenery', subcat: 'trees', label: 'Maple', cost: `$${PROP_INFO.tree_maple.cost}`, desc: 'Lush broadleaf maple (+3.5 Beauty).' },
+  { id: 'prop_tree_maple_red', cat: 'scenery', subcat: 'trees', label: 'Red Maple', cost: `$${PROP_INFO.tree_maple_red.cost}`, desc: 'Vibrant autumn maple (+4.5 Beauty).' },
+  { id: 'prop_tree_pine', cat: 'scenery', subcat: 'trees', label: 'Tall Pine', cost: `$${PROP_INFO.tree_pine.cost}`, desc: 'Tall evergreen pine (+3.8 Beauty).' },
+  { id: 'prop_tree_scots', cat: 'scenery', subcat: 'trees', label: 'Scots Pine', cost: `$${PROP_INFO.tree_scots.cost}`, desc: 'Windswept coastal Scots pine (+4.0 Beauty).' },
+  { id: 'prop_tree_cypress', cat: 'scenery', subcat: 'trees', label: 'Cypress', cost: `$${PROP_INFO.tree_cypress.cost}`, desc: 'Slender coastal cypress (+4.8 Beauty).' },
+  { id: 'prop_tree_willow', cat: 'scenery', subcat: 'trees', label: 'Willow', cost: `$${PROP_INFO.tree_willow.cost}`, desc: 'Graceful weeping willow (+5.0 Beauty).' },
+  { id: 'prop_tree_palm', cat: 'scenery', subcat: 'trees', label: 'Palm', cost: `$${PROP_INFO.tree_palm.cost}`, desc: 'Swaying tropical palm (+4.2 Beauty).' },
+  { id: 'prop_tree_joshua', cat: 'scenery', subcat: 'trees', label: 'Joshua Tree', cost: `$${PROP_INFO.tree_joshua.cost}`, desc: 'Sculptural Mojave Joshua tree (+4.0 Beauty).' },
+  { id: 'prop_tree_cactus', cat: 'scenery', subcat: 'trees', label: 'Cactus', cost: `$${PROP_INFO.tree_cactus.cost}`, desc: 'Desert saguaro cactus (+3.6 Beauty).' },
+  { id: 'prop_shrub', cat: 'scenery', subcat: 'course', label: 'Shrub', cost: `$${PROP_INFO.shrub.cost}`, desc: 'Flowering topiary hedge shrub (+2.2 Beauty).' },
+  { id: 'prop_stone_wall', cat: 'scenery', subcat: 'course', label: 'Stone Wall', cost: `$${PROP_INFO.stone_wall.cost}`, desc: 'Classic dry-stone border wall (+2.5 Beauty).' },
+  { id: 'prop_bench', cat: 'scenery', subcat: 'course', label: 'Bench', cost: `$${PROP_INFO.bench.cost}`, desc: 'Course-side rest bench (+2.0 Beauty).' },
+  { id: 'prop_lantern', cat: 'scenery', subcat: 'course', label: 'Lantern', cost: `$${PROP_INFO.lantern.cost}`, desc: 'Wrought-iron lantern post with warm glow (+3.2 Beauty).' },
+  { id: 'prop_yardage_marker', cat: 'scenery', subcat: 'course', label: '150y Post', cost: `$${PROP_INFO.yardage_marker.cost}`, desc: 'Fairway yardage marker post & distance stone (+1.5 Beauty).' },
+  { id: 'prop_ob_stake', cat: 'scenery', subcat: 'course', label: 'OB Stake', cost: `$${PROP_INFO.ob_stake.cost}`, desc: 'Out-of-Bounds marker — balls stopping here trigger a +1 OB penalty!' },
+  { id: 'prop_bridge', cat: 'scenery', subcat: 'water', label: 'Stone Bridge', cost: `$${PROP_INFO.bridge.cost}`, desc: 'Auto-created where a path crosses water. Manual placement also works on water.' },
+  { id: 'prop_bridge_wood', cat: 'scenery', subcat: 'water', label: 'Wooden Bridge', cost: `$${PROP_INFO.bridge_wood.cost}`, desc: 'Warm timber bridge for water crossings.' },
+  { id: 'prop_bridge_rope', cat: 'scenery', subcat: 'water', label: 'Rope Bridge', cost: `$${PROP_INFO.bridge_rope.cost}`, desc: 'Simple rope-and-plank bridge for water crossings.' },
+  { id: 'prop_bridge_covered', cat: 'scenery', subcat: 'water', label: 'Covered Bridge', cost: `$${PROP_INFO.bridge_covered.cost}`, desc: 'Classic covered wooden bridge across water (+6.2 Beauty!).' },
+  { id: 'prop_sailboat', cat: 'scenery', subcat: 'water', label: 'Sailboat', cost: `$${PROP_INFO.sailboat.cost}`, desc: 'Bobbing resort sailboat on water tiles (+6.5 Beauty).' },
+  { id: 'prop_fountain', cat: 'scenery', subcat: 'landmarks', label: 'Fountain', cost: `$${PROP_INFO.fountain.cost}`, desc: 'Animated tiered marble courtyard fountain (+8.5 Beauty).' },
+  { id: 'prop_statue', cat: 'scenery', subcat: 'landmarks', label: 'Statue', cost: `$${PROP_INFO.statue.cost}`, desc: 'Bronze golfer monument on marble plinth (+7.5 Beauty).' },
+  { id: 'prop_gazebo', cat: 'scenery', subcat: 'landmarks', label: 'Gazebo', cost: `$${PROP_INFO.gazebo.cost}`, desc: 'Octagonal garden pavilion (+9.0 Beauty landmark).' },
+  { id: 'prop_grandstand', cat: 'scenery', subcat: 'landmarks', label: 'Bleachers', cost: `$${PROP_INFO.grandstand.cost}`, desc: 'Tournament spectator grandstand — huge hole rating & prestige boost!' },
+  { id: 'prop_ruins', cat: 'scenery', subcat: 'landmarks', label: 'Ruins', cost: `$${PROP_INFO.ruins.cost}`, desc: 'Moss-covered ancient stone ruins (+12.5 Beauty landmark).' },
+  { id: 'prop_windmill', cat: 'scenery', subcat: 'landmarks', label: 'Windmill', cost: `$${PROP_INFO.windmill.cost}`, desc: 'Animated classic Windmill landmark (+14 Beauty!).' },
+  { id: 'prop_lighthouse', cat: 'scenery', subcat: 'landmarks', label: 'Lighthouse', cost: `$${PROP_INFO.lighthouse.cost}`, desc: 'Coastal Lighthouse with beacon (+18 Beauty!).' },
+  { id: 'prop_pagoda', cat: 'scenery', subcat: 'landmarks', label: 'Pagoda', cost: `$${PROP_INFO.pagoda.cost}`, desc: 'Zen Pagoda landmark (+16 Beauty!).' },
+  { id: 'prop_barn', cat: 'scenery', subcat: 'landmarks', label: 'Barn', cost: `$${PROP_INFO.barn.cost}`, desc: 'Heritage Barn landmark (+11 Beauty!).' },
+  { id: 'bldg_snackbar', cat: 'buildings', subcat: 'club', label: 'Snack Bar', cost: `$${BUILDING_INFO.snackbar.cost}`, desc: BUILDING_INFO.snackbar.description },
+  { id: 'bldg_halfway_house', cat: 'buildings', subcat: 'club', label: 'Halfway', cost: `$${BUILDING_INFO.halfway_house.cost}`, desc: BUILDING_INFO.halfway_house.description },
+  { id: 'bldg_proshop', cat: 'buildings', subcat: 'club', label: 'Pro Shop', cost: `$${BUILDING_INFO.proshop.cost}`, desc: BUILDING_INFO.proshop.description },
+  { id: 'bldg_clubhouse', cat: 'buildings', subcat: 'club', label: 'Clubhouse', cost: `$${BUILDING_INFO.clubhouse.cost}`, desc: BUILDING_INFO.clubhouse.description },
+  { id: 'bldg_practice_green', cat: 'buildings', subcat: 'play', label: 'Putts Green', cost: `$${BUILDING_INFO.practice_green.cost}`, desc: BUILDING_INFO.practice_green.description },
+  { id: 'bldg_cart_garage', cat: 'buildings', subcat: 'play', label: 'Cart Barn', cost: `$${BUILDING_INFO.cart_garage.cost}`, desc: BUILDING_INFO.cart_garage.description },
+  { id: 'bldg_driving_range', cat: 'buildings', subcat: 'play', label: 'Range', cost: `$${BUILDING_INFO.driving_range.cost}`, desc: BUILDING_INFO.driving_range.description },
+  { id: 'bldg_tennis_court', cat: 'buildings', subcat: 'play', label: 'Tennis', cost: `$${BUILDING_INFO.tennis_court.cost}`, desc: BUILDING_INFO.tennis_court.description },
+  { id: 'bldg_country_home', cat: 'buildings', subcat: 'resort', label: 'Villa', cost: `$${BUILDING_INFO.country_home.cost}`, desc: BUILDING_INFO.country_home.description },
+  { id: 'bldg_pool_spa', cat: 'buildings', subcat: 'resort', label: 'Pool & Spa', cost: `$${BUILDING_INFO.pool_spa.cost}`, desc: BUILDING_INFO.pool_spa.description },
+  { id: 'bldg_marina', cat: 'buildings', subcat: 'resort', label: 'Marina', cost: `$${BUILDING_INFO.marina.cost}`, desc: BUILDING_INFO.marina.description },
+  { id: 'bldg_hotel', cat: 'buildings', subcat: 'resort', label: 'Hotel', cost: `$${BUILDING_INFO.hotel.cost}`, desc: BUILDING_INFO.hotel.description },
+  { id: 'bldg_helipad', cat: 'buildings', subcat: 'resort', label: 'Helipad', cost: `$${BUILDING_INFO.helipad.cost}`, desc: BUILDING_INFO.helipad.description },
+  { id: 'bldg_castle', cat: 'buildings', subcat: 'resort', label: 'Manor', cost: `$${BUILDING_INFO.castle.cost}`, desc: BUILDING_INFO.castle.description },
+  { id: 'bldg_casino', cat: 'buildings', subcat: 'resort', label: 'Casino', cost: `$${BUILDING_INFO.casino.cost}`, desc: BUILDING_INFO.casino.description },
 ];
 
 function getToolDescription(toolId: ToolId): string {
@@ -1200,11 +1242,25 @@ function renderHud(): void {
       </div>
     `;
   } else {
-    const tools = TOOL_CATALOG.filter((t) => t.cat === state.selectedCategory);
+    const catTools = TOOL_CATALOG.filter((t) => t.cat === state.selectedCategory);
+    const subcatDefs = DOCK_SUBCATS[state.selectedCategory];
+    const activeSubcat = subcatDefs ? selectedSubcat[state.selectedCategory] || 'all' : 'all';
+    const tools = activeSubcat === 'all' ? catTools : catTools.filter((t) => t.subcat === activeSubcat);
     const isStaffTab = state.selectedCategory === 'staff';
     const desc = getToolDescription(hoverToolId ?? state.selectedTool);
     const isPinned = state.settings.dockPinned !== false;
     const filteredStaff = state.staff.filter((s) => staffDockFilter === 'all' || s.role === staffDockFilter);
+    const subtabsHtml =
+      !isStaffTab && subcatDefs
+        ? `<div class="dock-subtabs" role="tablist" aria-label="${escapeHtml(state.selectedCategory)} sub-categories">
+            ${subcatDefs
+              .map(([sid, slabel]) => {
+                const cnt = sid === 'all' ? catTools.length : catTools.filter((t) => t.subcat === sid).length;
+                return `<button class="dock-subtab ${activeSubcat === sid ? 'active' : ''}" data-action="subcat" data-val="${sid}">${escapeHtml(slabel)} <span class="subtab-cnt">${cnt}</span></button>`;
+              })
+              .join('')}
+          </div>`
+        : '';
 
     const staffDockHtml = `
       <div class="staff-dock-wrap">
@@ -1331,6 +1387,8 @@ function renderHud(): void {
             <button class="btn sq-btn" data-action="toggle-dock-collapse" title="Collapse Bottom Dock">▾</button>
           </div>
         </div>
+
+        ${subtabsHtml}
 
         <div class="tool-tooltip-bar">
           <span id="tool-tooltip-text">${isStaffTab ? `Course Staff Roster (${state.staff.length}) — click any employee card to inspect, assign Patrol Area, or upgrade.` : escapeHtml(desc)}</span>
@@ -2557,10 +2615,30 @@ document.addEventListener('click', (e) => {
       }
       break;
     case 'cat': {
-      state.selectedCategory = val as ToolCategory;
+      const cat = val as ToolCategory;
+      state.selectedCategory = cat;
       state.pendingTee = null;
-      const first = TOOL_CATALOG.find((t) => t.cat === val);
+      const activeSub = DOCK_SUBCATS[cat] ? selectedSubcat[cat] || 'all' : 'all';
+      const first =
+        TOOL_CATALOG.find(
+          (t) => t.cat === cat && (activeSub === 'all' || t.subcat === activeSub) && !isToolLocked(state, t.id)
+        ) || TOOL_CATALOG.find((t) => t.cat === cat);
       if (first) state.selectedTool = first.id;
+      audioEngine.playSfx('ui_click', state.settings);
+      renderHud();
+      break;
+    }
+    case 'subcat': {
+      const nextSub = val || 'all';
+      selectedSubcat[state.selectedCategory] = nextSub;
+      state.pendingTee = null;
+      const matching = TOOL_CATALOG.filter(
+        (t) => t.cat === state.selectedCategory && (nextSub === 'all' || t.subcat === nextSub)
+      );
+      if (matching.length > 0 && !matching.some((t) => t.id === state.selectedTool)) {
+        const first = matching.find((t) => !isToolLocked(state, t.id)) || matching[0];
+        if (first) state.selectedTool = first.id;
+      }
       audioEngine.playSfx('ui_click', state.settings);
       renderHud();
       break;

@@ -2472,6 +2472,25 @@ function drawHoverCursor(
       routedDist = Math.hypot(wx - state.pendingTee.x, wy - state.pendingTee.y) + Math.hypot(hoverTile.x - wx, hoverTile.y - wy);
       labelX = mid.sx;
       labelY = mid.sy;
+    } else if (state.selectedTool === 'hole_double_dogleg' && straightDist >= 3.5) {
+      const bend = Math.min(4.6, Math.max(2.2, straightDist * 0.32));
+      const perpX = -dy / straightDist;
+      const perpY = dx / straightDist;
+      const p1x = state.pendingTee.x + dx * 0.34 + perpX * bend;
+      const p1y = state.pendingTee.y + dy * 0.34 + perpY * bend;
+      const p2x = state.pendingTee.x + dx * 0.68 - perpX * bend;
+      const p2y = state.pendingTee.y + dy * 0.68 - perpY * bend;
+      const e1 = getInterpolatedElevation(state, p1x + 0.5, p1y + 0.5);
+      const e2 = getInterpolatedElevation(state, p2x + 0.5, p2y + 0.5);
+      const m1 = gridToScreen(p1x + 0.5, p1y + 0.5, e1, cam, w, h);
+      const m2 = gridToScreen(p2x + 0.5, p2y + 0.5, e2, cam, w, h);
+      ctx.bezierCurveTo(m1.sx, m1.sy, m2.sx, m2.sy, b.sx, b.sy);
+      routedDist =
+        Math.hypot(p1x - state.pendingTee.x, p1y - state.pendingTee.y) +
+        Math.hypot(p2x - p1x, p2y - p1y) +
+        Math.hypot(hoverTile.x - p2x, hoverTile.y - p2y);
+      labelX = (m1.sx + m2.sx) / 2;
+      labelY = (m1.sy + m2.sy) / 2;
     } else {
       ctx.lineTo(b.sx, b.sy);
     }

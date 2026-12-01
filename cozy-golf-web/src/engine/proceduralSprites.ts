@@ -2112,6 +2112,104 @@ class ProceduralSpriteStore {
       ctx.beginPath();
       ctx.ellipse(cx, cy, 4.5, 2.5, 0, 0, Math.PI * 2);
       ctx.fill();
+    } else if (toolId === 'hole_double_dogleg') {
+      drawIsoDiamond(biome.rough[0], biome.cliffLeft, biome.cliffRight);
+      ctx.strokeStyle = '#78e05a';
+      ctx.lineWidth = 4.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - 7, cy + 7);
+      ctx.bezierCurveTo(cx + 13, cy + 5, cx - 13, cy - 5, cx + 6, cy - 8);
+      ctx.stroke();
+      ctx.fillStyle = '#e63946';
+      ctx.beginPath();
+      ctx.arc(cx + 6, cy - 8, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (toolId === 'hole_peninsula_green') {
+      drawIsoDiamond(biome.water[0], biome.cliffLeft, biome.cliffRight);
+      ctx.strokeStyle = '#78e05a';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - 10, cy + 5);
+      ctx.lineTo(cx + 1, cy - 1);
+      ctx.stroke();
+      ctx.fillStyle = biome.green[0];
+      ctx.beginPath();
+      ctx.ellipse(cx + 2, cy - 1, 8.5, 4.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cx + 2, cy - 1);
+      ctx.lineTo(cx + 2, cy - 16);
+      ctx.stroke();
+      ctx.fillStyle = '#e63946';
+      ctx.fillRect(cx + 2, cy - 16, 7, 5);
+    } else if (toolId === 'hole_water_carry') {
+      drawIsoDiamond(biome.rough[0], biome.cliffLeft, biome.cliffRight);
+      ctx.strokeStyle = '#2da8dc';
+      ctx.lineWidth = 6.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - 13, cy - 4);
+      ctx.quadraticCurveTo(cx, cy + 1, cx + 13, cy + 4);
+      ctx.stroke();
+      ctx.fillStyle = biome.fairway[0];
+      ctx.beginPath();
+      ctx.ellipse(cx - 5, cy + 6, 6, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = biome.green[0];
+      ctx.beginPath();
+      ctx.ellipse(cx + 6, cy - 6, 6.5, 3.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx + 6, cy - 6);
+      ctx.lineTo(cx + 6, cy - 19);
+      ctx.stroke();
+      ctx.fillStyle = '#e63946';
+      ctx.fillRect(cx + 6, cy - 19, 6, 4.5);
+    } else if (toolId === 'hole_bunker_gauntlet') {
+      drawIsoDiamond(biome.rough[0], biome.cliffLeft, biome.cliffRight);
+      ctx.strokeStyle = '#78e05a';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - 7, cy + 6);
+      ctx.lineTo(cx + 7, cy - 6);
+      ctx.stroke();
+      ctx.fillStyle = biome.sand[0];
+      for (const [bx, by] of [
+        [-6, -1],
+        [4, 4],
+        [-1, -5],
+        [9, 0],
+      ] as const) {
+        ctx.beginPath();
+        ctx.ellipse(cx + bx, cy + by, 3.8, 2.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#e63946';
+      ctx.beginPath();
+      ctx.arc(cx + 7, cy - 6, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (toolId === 'hole_elevated_ridge') {
+      drawIsoDiamond(biome.fairway[0], biome.cliffLeft, biome.cliffRight, 3);
+      drawIsoDiamond(biome.tee[0], biome.cliffLeft, biome.cliffRight, -6);
+      ctx.fillStyle = '#ffe57f';
+      ctx.font = 'bold 11px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('▲', cx - 6, cy - 8);
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cx + 7, cy + 2);
+      ctx.lineTo(cx + 7, cy - 12);
+      ctx.stroke();
+      ctx.fillStyle = '#e63946';
+      ctx.fillRect(cx + 7, cy - 12, 6, 4.5);
     } else if (toolId === 'hole_delete') {
       drawIsoDiamond(biome.rough[0], biome.cliffLeft, biome.cliffRight);
       ctx.strokeStyle = '#ff5a5a';

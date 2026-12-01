@@ -65,11 +65,29 @@ const ARCHETYPE_LABELS: Record<HoleArchetype, string> = {
   classic: 'Classic',
   dogleg_l: 'Dogleg L',
   dogleg_r: 'Dogleg R',
+  double_dogleg: 'S-Curve',
   island_green: 'Island Green',
+  peninsula_green: 'Peninsula',
   water_carry: 'Water Carry',
   split_fairway: 'Split Fairway',
+  bunker_gauntlet: 'Links Gauntlet',
   elevated: 'Elevated',
 };
+
+const TEMPLATE_TO_ARCHETYPE: Record<HoleDesignTemplate, HoleArchetype> = {
+  classic: 'classic',
+  dogleg_l: 'dogleg_l',
+  dogleg_r: 'dogleg_r',
+  double_dogleg: 'double_dogleg',
+  island_green: 'island_green',
+  peninsula_green: 'peninsula_green',
+  water_carry: 'water_carry',
+  split_fairway: 'split_fairway',
+  bunker_gauntlet: 'bunker_gauntlet',
+  elevated_ridge: 'elevated',
+};
+
+const VALID_HOLE_TEMPLATES = new Set<string>(Object.keys(TEMPLATE_TO_ARCHETYPE));
 
 export function evaluateHole(state: GameState, hole: Hole): HoleRatings {
   const dx = hole.greenX - hole.teeX;
@@ -163,16 +181,22 @@ export function evaluateHole(state: GameState, hole: Hole): HoleRatings {
 
   const avgSignedPerp = fairwayCount > 0 ? signedPerpSum / fairwayCount : 0;
   let archetype: HoleArchetype = 'classic';
-  if (greenRingWater >= 6 || hole.template === 'island_green') {
+  if (greenRingWater >= 13 && hole.template !== 'peninsula_green') {
     archetype = 'island_green';
-  } else if ((leftFairway >= 4 && rightFairway >= 4) || hole.template === 'split_fairway') {
+  } else if (hole.template && hole.template !== 'classic' && TEMPLATE_TO_ARCHETYPE[hole.template]) {
+    archetype = TEMPLATE_TO_ARCHETYPE[hole.template];
+  } else if (greenRingWater >= 6) {
+    archetype = 'peninsula_green';
+  } else if (leftFairway >= 4 && rightFairway >= 4) {
     archetype = 'split_fairway';
-  } else if (hole.template === 'dogleg_l' || avgSignedPerp < -1.05) {
+  } else if (avgSignedPerp < -1.05) {
     archetype = 'dogleg_l';
-  } else if (hole.template === 'dogleg_r' || avgSignedPerp > 1.05) {
+  } else if (avgSignedPerp > 1.05) {
     archetype = 'dogleg_r';
   } else if (directWaterCarry >= 2 || waterCount >= 6) {
     archetype = 'water_carry';
+  } else if (sandCount >= 5) {
+    archetype = 'bunker_gauntlet';
   } else if (Math.abs(teeElev - greenElev) >= 2 || elevVariance >= 4) {
     archetype = 'elevated';
   }
@@ -189,7 +213,17 @@ export function evaluateHole(state: GameState, hole: Hole): HoleRatings {
   const difficulty = Math.max(15, Math.min(100, Math.round(rawDiff)));
 
   const hasFairway = fairwayCount >= (par === 3 ? 1 : 5);
-  const archBonus = archetype === 'classic' ? 0 : archetype === 'island_green' || archetype === 'split_fairway' ? 18 : 14;
+  const archBonus =
+    archetype === 'classic'
+      ? 0
+      : archetype === 'island_green' ||
+        archetype === 'peninsula_green' ||
+        archetype === 'double_dogleg' ||
+        archetype === 'split_fairway'
+      ? 18
+      : archetype === 'water_carry' || archetype === 'bunker_gauntlet' || archetype === 'elevated'
+      ? 16
+      : 14;
   const varietyBonus =
     (sandCount > 0 ? 12 : 0) +
     (waterCount > 0 ? 14 : 0) +
@@ -668,6 +702,191 @@ export function createHole(
       midT.terrain = 'sand';
       midT.prop = 'none';
     }
+  } else if (template === 'double_dogleg') {
+    const bend = Math.min(4.6, Math.max(2.2, dist * 0.32));
+    const p1x = Math.max(2, Math.min(state.mapWidth - 3, teeX + dx * 0.34 + perpX * bend));
+    const p1y = Math.max(2, Math.min(state.mapHeight - 3, teeY + dy * 0.34 + perpY * bend));
+    const p2x = Math.max(2, Math.min(state.mapWidth - 3, teeX + dx * 0.68 - perpX * bend));
+    const p2y = Math.max(2, Math.min(state.mapHeight - 3, teeY + dy * 0.68 - perpY * bend));
+    waypointX = p1x;
+    waypointY = p1y;
+
+    const steps = Math.ceil(dist * 3.0);
+    for (let i = 2; i < steps - 2; i++) {
+      const t = i / steps;
+      const omt = 1 - t;
+      const fx =
+        omt * omt * omt * teeX +
+        3 * omt * omt * t * p1x +
+        3 * omt * t * t * p2x +
+        t * t * t * greenX;
+      const fy =
+        omt * omt * omt * teeY +
+        3 * omt * omt * t * p1y +
+        3 * omt * t * t * p2y +
+        t * t * t * greenY;
+      paintFairwayBrush(fx, fy, 1);
+    }
+
+    for (const [tf, dir] of [
+      [0.34, -1],
+      [0.68, 1],
+    ] as const) {
+      const bx = Math.round(teeX + dx * tf + perpX * 1.1 * dir);
+      const by = Math.round(teeY + dy * tf + perpY * 1.1 * dir);
+      const bt = getTile(state, bx, by);
+      if (bt && bt.owned && !bt.buildingId && !bt.holeId && (bt.terrain === 'rough' || bt.terrain === 'deep_rough')) {
+        refundAndClearProp(state, bt);
+        bt.terrain = 'sand';
+      }
+      const treeT = getTile(state, Math.round(bx + perpX * 1.4 * dir), Math.round(by + perpY * 1.4 * dir));
+      if (treeT && treeT.owned && !treeT.buildingId && !treeT.holeId && treeT.terrain === 'rough' && treeT.prop === 'none') {
+        treeT.prop = BIOMES[state.theme].defaultTree;
+      }
+    }
+  } else if (template === 'water_carry') {
+    const steps = Math.ceil(dist * 2.0);
+    for (let i = 2; i < steps - 2; i++) {
+      const t = i / steps;
+      if (t >= 0.42 && t <= 0.58) continue;
+      paintFairwayBrush(teeX + dx * t, teeY + dy * t, 1);
+    }
+    const carryMin = 0.45;
+    const carryMax = 0.55;
+    for (let t = carryMin; t <= carryMax + 0.001; t += 0.04) {
+      for (let p = -2.5; p <= 2.5; p += 0.5) {
+        const wx = Math.round(teeX + dx * t + perpX * p);
+        const wy = Math.round(teeY + dy * t + perpY * p);
+        const wt = getTile(state, wx, wy);
+        if (wt && wt.owned && !wt.buildingId && !wt.holeId && wt.terrain !== 'tee' && wt.terrain !== 'green') {
+          refundAndClearProp(state, wt);
+          wt.terrain = 'water';
+          wt.elevation = 0;
+        }
+      }
+    }
+    let bridged = false;
+    for (const edgeP of [2.5, -2.5, 2.0, -2.0]) {
+      if (bridged) break;
+      const bx = Math.round(teeX + dx * 0.5 + perpX * edgeP);
+      const by = Math.round(teeY + dy * 0.5 + perpY * edgeP);
+      const bt = getTile(state, bx, by);
+      if (bt && bt.owned && !bt.buildingId && bt.terrain === 'water') {
+        bt.prop = 'bridge_wood';
+        bt.rot = getAutoBridgeRotation(state, bt.x, bt.y);
+        bridged = true;
+      }
+    }
+  } else if (template === 'peninsula_green') {
+    const steps = Math.ceil(dist * 1.6);
+    for (let i = 2; i < steps - 2; i++) {
+      const t = i / steps;
+      paintFairwayBrush(teeX + dx * t, teeY + dy * t, 1);
+    }
+    for (let oy = -2; oy <= 2; oy++) {
+      for (let ox = -2; ox <= 2; ox++) {
+        if (Math.abs(ox) <= 1 && Math.abs(oy) <= 1) continue;
+        const pt = getTile(state, greenX + ox, greenY + oy);
+        if (!pt || !pt.owned || pt.buildingId || pt.holeId) continue;
+        const align = (ox * -dx + oy * -dy) / dist;
+        if (align >= 1.15) {
+          refundAndClearProp(state, pt);
+          pt.terrain = 'fairway';
+          pt.elevation = greenElev;
+        } else if (pt.terrain !== 'tee' && pt.terrain !== 'green') {
+          refundAndClearProp(state, pt);
+          pt.terrain = 'water';
+          pt.elevation = 0;
+        }
+      }
+    }
+    const guardX = Math.round(greenX - (dx / dist) * 3.1 + perpX * 1.5);
+    const guardY = Math.round(greenY - (dy / dist) * 3.1 + perpY * 1.5);
+    const gt = getTile(state, guardX, guardY);
+    if (gt && gt.owned && !gt.buildingId && !gt.holeId && (gt.terrain === 'rough' || gt.terrain === 'deep_rough')) {
+      refundAndClearProp(state, gt);
+      gt.terrain = 'sand';
+    }
+  } else if (template === 'bunker_gauntlet') {
+    const steps = Math.ceil(dist * 1.8);
+    for (let i = 2; i < steps - 2; i++) {
+      const t = i / steps;
+      paintFairwayBrush(teeX + dx * t, teeY + dy * t, 1);
+    }
+    for (const [tf, side] of [
+      [0.34, 1],
+      [0.54, -1],
+      [0.74, 1],
+    ] as const) {
+      const cx = Math.round(teeX + dx * tf + perpX * 2.1 * side);
+      const cy = Math.round(teeY + dy * tf + perpY * 2.1 * side);
+      for (const [ox, oy] of [
+        [0, 0],
+        [Math.round(perpX * side), Math.round(perpY * side)],
+      ] as const) {
+        const bx = cx + ox;
+        const by = cy + oy;
+        if (Math.hypot(bx - teeX, by - teeY) < 2 || Math.hypot(bx - greenX, by - greenY) < 2) continue;
+        const bt = getTile(state, bx, by);
+        if (bt && bt.owned && !bt.buildingId && !bt.holeId && bt.terrain !== 'water') {
+          refundAndClearProp(state, bt);
+          bt.terrain = 'sand';
+        }
+      }
+    }
+    for (const side of [-1, 1] as const) {
+      const gx = Math.round(greenX - (dx / dist) * 1.8 + perpX * 2.2 * side);
+      const gy = Math.round(greenY - (dy / dist) * 1.8 + perpY * 2.2 * side);
+      const bt = getTile(state, gx, gy);
+      if (bt && bt.owned && !bt.buildingId && !bt.holeId && bt.terrain !== 'water') {
+        refundAndClearProp(state, bt);
+        bt.terrain = 'sand';
+      }
+    }
+    for (let t = 0.25; t <= 0.82; t += 0.08) {
+      for (const side of [-3.0, 3.0]) {
+        const fx = Math.round(teeX + dx * t + perpX * side);
+        const fy = Math.round(teeY + dy * t + perpY * side);
+        const ft = getTile(state, fx, fy);
+        if (ft && ft.owned && !ft.buildingId && !ft.holeId && (ft.terrain === 'rough' || ft.terrain === 'deep_rough')) {
+          ft.terrain = 'fescue';
+        }
+      }
+    }
+  } else if (template === 'elevated_ridge') {
+    const targetTeeElev = Math.min(5, Math.max(3, greenElev + 2));
+    const targetGreenElev = Math.max(1, Math.min(greenElev, targetTeeElev - 2));
+    for (let oy = -2; oy <= 2; oy++) {
+      for (let ox = -2; ox <= 2; ox++) {
+        const tt = getTile(state, teeX + ox, teeY + oy);
+        if (!tt || !tt.owned || tt.buildingId || tt.terrain === 'water') continue;
+        if (Math.abs(ox) <= 1 && Math.abs(oy) <= 1) {
+          tt.elevation = targetTeeElev;
+        } else {
+          tt.elevation = Math.max(tt.elevation, targetTeeElev - 1);
+        }
+      }
+    }
+    for (let oy = -1; oy <= 1; oy++) {
+      for (let ox = -1; ox <= 1; ox++) {
+        const gt = getTile(state, greenX + ox, greenY + oy);
+        if (gt && gt.owned && gt.holeId === id) {
+          gt.elevation = targetGreenElev;
+        }
+      }
+    }
+    const steps = Math.ceil(dist * 1.6);
+    for (let i = 2; i < steps - 2; i++) {
+      const t = i / steps;
+      paintFairwayBrush(teeX + dx * t, teeY + dy * t, 1);
+    }
+    const backX = Math.round(greenX + (dx / dist) * 2.2);
+    const backY = Math.round(greenY + (dy / dist) * 2.2);
+    const bt = getTile(state, backX, backY);
+    if (bt && bt.owned && !bt.buildingId && !bt.holeId && (bt.terrain === 'rough' || bt.terrain === 'deep_rough')) {
+      refundAndClearProp(state, bt);
+      bt.terrain = 'sand';
+    }
   } else {
     const steps = Math.ceil(dist * 1.5);
     for (let i = 2; i < steps - 2; i++) {
@@ -1083,7 +1302,18 @@ export function createRandomResortState(theme: BiomeTheme, courseName: string): 
     }
   }
 
-  const templates: HoleDesignTemplate[] = ['classic', 'classic', 'dogleg_l', 'dogleg_r', 'island_green', 'split_fairway'];
+  const templates: HoleDesignTemplate[] = [
+    'classic',
+    'dogleg_l',
+    'dogleg_r',
+    'double_dogleg',
+    'island_green',
+    'peninsula_green',
+    'water_carry',
+    'split_fairway',
+    'bunker_gauntlet',
+    'elevated_ridge',
+  ];
   for (let i = templates.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [templates[i], templates[j]] = [templates[j], templates[i]];
@@ -1096,11 +1326,11 @@ export function createRandomResortState(theme: BiomeTheme, courseName: string): 
       const tt = getTile(state, tx, ty);
       if (!isClearTile(tt) || nearAnyHoleEndpoint(tx, ty, spacing)) continue;
       const ang = Math.random() * Math.PI * 2;
-      const len = tmpl === 'island_green' ? rnd(7, 10) : rnd(9, 16);
+      const len = tmpl === 'island_green' || tmpl === 'peninsula_green' ? rnd(7, 10) : rnd(9, 16);
       const gx = Math.round(tx + Math.cos(ang) * len);
       const gy = Math.round(ty + Math.sin(ang) * len);
       if (gx < 4 || gx > W - 5 || gy < 4 || gy > H - 5) continue;
-      if (!isClearPatch(gx, gy, tmpl === 'island_green' ? 2 : 1)) continue;
+      if (!isClearPatch(gx, gy, tmpl === 'island_green' || tmpl === 'peninsula_green' ? 2 : 1)) continue;
       if (nearAnyHoleEndpoint(gx, gy, spacing) || !corridorClear(tx, ty, gx, gy)) continue;
       if (createHole(state, tx, ty, gx, gy, tmpl)) return true;
     }
@@ -1177,19 +1407,13 @@ export function createRandomResortState(theme: BiomeTheme, courseName: string): 
   }
 
   const mix = [...new Set(state.holes.map((h) => h.template))];
-  const tmplLabels: Record<string, string> = {
-    classic: 'Classic',
-    dogleg_l: 'Dogleg L',
-    dogleg_r: 'Dogleg R',
-    island_green: 'Island Green',
-    split_fairway: 'Split Fairway',
-  };
   dedupeIslandBridges(state);
   recalculateAllHoles(state);
   for (const h of state.holes) {
     if (h.template) {
-      h.ratings.archetype = h.template;
-      h.ratings.archetypeLabel = tmplLabels[h.template] || 'Classic';
+      const arch = TEMPLATE_TO_ARCHETYPE[h.template] || 'classic';
+      h.ratings.archetype = arch;
+      h.ratings.archetypeLabel = ARCHETYPE_LABELS[arch];
     }
   }
 
@@ -1341,7 +1565,7 @@ export function deserializeState(raw: string): GameState | null {
       const hid = rh.id != null ? String(rh.id) : `loaded_${i}`;
       if (holeIds.has(hid)) return null;
       holeIds.add(hid);
-      const tmpl = typeof rh.template === 'string' && ARCHETYPE_LABELS[rh.template as HoleArchetype]
+      const tmpl = typeof rh.template === 'string' && VALID_HOLE_TEMPLATES.has(rh.template)
         ? (rh.template as HoleDesignTemplate)
         : 'classic';
       const holeNum = Number.isFinite(Number(rh.number)) && Number(rh.number) >= 1 ? Math.floor(Number(rh.number)) : i + 1;

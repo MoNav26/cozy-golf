@@ -849,7 +849,8 @@ function drawIsoBridge(
 
   const pt = (gx: number, gy: number, gz: number) => gridToScreen(gx, gy, gz, cam, w, h);
   const top = [pt(x0, y0, elev), pt(x1, y0, elev), pt(x1, y1, elev), pt(x0, y1, elev)];
-  const shd = [pt(x0, y0, elev - 0.12), pt(x1, y0, elev - 0.12), pt(x1, y1, elev - 0.12), pt(x0, y1, elev - 0.12)];
+  const bot = [pt(x0, y0, elev - 0.08), pt(x1, y0, elev - 0.08), pt(x1, y1, elev - 0.08), pt(x0, y1, elev - 0.08)];
+  const shd = [pt(x0, y0, elev - 0.14), pt(x1, y0, elev - 0.14), pt(x1, y1, elev - 0.14), pt(x0, y1, elev - 0.14)];
 
   ctx.save();
   ctx.fillStyle = 'rgba(12, 26, 24, 0.24)';
@@ -858,6 +859,21 @@ function drawIsoBridge(
   for (let i = 1; i < 4; i++) ctx.lineTo(shd[i].sx, shd[i].sy);
   ctx.closePath();
   ctx.fill();
+
+  // Extruded isometric side skirts
+  for (const [a, b, shade] of [
+    [1, 2, isStone ? '#6e6454' : '#523318'],
+    [2, 3, sideCol],
+  ] as const) {
+    ctx.fillStyle = shade;
+    ctx.beginPath();
+    ctx.moveTo(top[a].sx, top[a].sy);
+    ctx.lineTo(top[b].sx, top[b].sy);
+    ctx.lineTo(bot[b].sx, bot[b].sy);
+    ctx.lineTo(bot[a].sx, bot[a].sy);
+    ctx.closePath();
+    ctx.fill();
+  }
 
   ctx.fillStyle = sideCol;
   ctx.beginPath();
@@ -1005,7 +1021,7 @@ function drawProp(
   ctx.restore();
 
   if (prop === 'windmill') {
-    const hubY = sy + 4 * zoom - 96 * scale;
+    const hubY = sy + 1.5 * zoom - 96 * scale;
     ctx.save();
     ctx.translate(sx, hubY);
     ctx.rotate(timeSec * 1.1);
@@ -1018,26 +1034,49 @@ function drawProp(
       ctx.lineTo(0, -30 * zoom);
       ctx.stroke();
       ctx.fillStyle = 'rgba(250, 244, 226, 0.92)';
-      ctx.fillRect(1 * zoom, -29 * zoom, 7 * zoom, 21 * zoom);
+      ctx.fillRect(1 * zoom, -29 * zoom, 7.2 * zoom, 21 * zoom);
       ctx.strokeStyle = '#8b6a46';
-      ctx.lineWidth = 0.9 * zoom;
-      ctx.strokeRect(1 * zoom, -29 * zoom, 7 * zoom, 21 * zoom);
+      ctx.lineWidth = 0.85 * zoom;
+      ctx.strokeRect(1 * zoom, -29 * zoom, 7.2 * zoom, 21 * zoom);
+      for (let r = 1; r <= 3; r++) {
+        const ry = (-29 + r * 5.25) * zoom;
+        ctx.beginPath();
+        ctx.moveTo(1 * zoom, ry);
+        ctx.lineTo(8.2 * zoom, ry);
+        ctx.stroke();
+      }
     }
+    ctx.fillStyle = '#4a2f1b';
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.1 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e6c253';
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.5 * zoom, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   } else if (prop === 'lighthouse') {
-    const lanY = sy + 4 * zoom - 120 * scale;
+    const lanY = sy + 1.5 * zoom - 118.5 * scale;
     const beamAngle = timeSec * 1.2;
     ctx.save();
     ctx.translate(sx, lanY);
+    const haloG = ctx.createRadialGradient(0, 0, 1 * zoom, 0, 0, 16 * zoom);
+    haloG.addColorStop(0, 'rgba(255, 248, 190, 0.72)');
+    haloG.addColorStop(1, 'rgba(255, 242, 150, 0)');
+    ctx.fillStyle = haloG;
+    ctx.beginPath();
+    ctx.arc(0, 0, 16 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.rotate(beamAngle);
-    const beamG = ctx.createLinearGradient(0, 0, 72 * zoom, 0);
-    beamG.addColorStop(0, 'rgba(255, 242, 150, 0.5)');
+    const beamG = ctx.createLinearGradient(0, 0, 74 * zoom, 0);
+    beamG.addColorStop(0, 'rgba(255, 242, 150, 0.54)');
     beamG.addColorStop(1, 'rgba(255, 242, 150, 0)');
     ctx.fillStyle = beamG;
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.lineTo(72 * zoom, -15 * zoom);
-    ctx.lineTo(72 * zoom, 15 * zoom);
+    ctx.lineTo(74 * zoom, -15 * zoom);
+    ctx.lineTo(74 * zoom, 15 * zoom);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
@@ -1090,18 +1129,31 @@ function drawBuilding(
   ctx.restore();
 
   if (b.type === 'casino') {
-    const wheelY = sy - anchorY + (BLDG_ANCHOR_Y - 107) * scale;
-    drawCasinoRouletteWheel(ctx, sx, wheelY, 40 * scale, timeSec * 0.75);
+    const wheelY = sy - 118 * scale;
+    drawCasinoRouletteWheel(ctx, sx, wheelY, 22 * scale, timeSec * 0.75);
   }
 
   if (mode === 'modern' && zoom >= 0.72) {
     const lv = b.level || 1;
+    const roofHeights: Record<BuildingType, number> = {
+      snackbar: 82,
+      driving_range: 78,
+      cart_garage: 86,
+      country_home: 92,
+      proshop: 102,
+      castle: 108,
+      marina: 118,
+      clubhouse: 146,
+      casino: 152,
+      hotel: 158,
+    };
+    const topPx = (roofHeights[b.type] + (lv >= 2 ? 26 : 0)) * scale;
     const stars = lv > 1 ? ` ${'★'.repeat(Math.min(5, lv - 1))}` : '';
     ctx.font = `700 ${Math.round(9.5 * zoom)}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     const label = `${binfo.label}${stars}`;
     const lw = ctx.measureText(label).width + 13 * zoom;
-    const ly = sy - anchorY + 10 * zoom;
+    const ly = sy - topPx - 16 * zoom;
     ctx.fillStyle = 'rgba(13, 25, 19, 0.88)';
     ctx.beginPath();
     ctx.roundRect(sx - lw / 2, ly, lw, 15.5 * zoom, 5 * zoom);

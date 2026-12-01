@@ -429,17 +429,11 @@ class ProceduralSpriteStore {
 
     if (rotatedBridge) {
       const base = this.getModernPropSprite(prop, 0);
-      const mats: Array<[number, number, number, number]> = [
-        [1, 0, 0, 1],
-        [-1, 0.5, -1, -0.5],
-        [-1, -0.5, 1, -0.5],
-        [1, -0.5, 1, 0.5],
-      ];
-      const m = mats[v];
       ctx.save();
-      ctx.translate(cx, gy);
-      ctx.transform(m[0], m[1], m[2], m[3], 0, 0);
-      ctx.translate(-cx, -gy);
+      if (v % 2 === 1) {
+        ctx.translate(PROP_W, 0);
+        ctx.scale(-1, 1);
+      }
       ctx.drawImage(base, 0, 0);
       ctx.restore();
       this.propSprites.set(key, c);
@@ -565,23 +559,28 @@ class ProceduralSpriteStore {
     }
 
     if (prop.startsWith('bridge')) {
-      const pal =
-        prop === 'bridge_wood'
-          ? { a: '#8b5a32', b: '#c98d52', c: '#e0b47c', d: '#7e512d', e: '#5b3a1e' }
-          : prop === 'bridge_rope'
-          ? { a: '#6f4a28', b: '#ad7c4b', c: '#d0a36b', d: '#82552f', e: '#4e341e' }
-          : { a: '#8b806e', b: '#cfc2a8', c: '#dfd3ba', d: '#7d7261', e: '#5c5243' };
+      const isWood = prop === 'bridge_wood';
+      const isRope = prop === 'bridge_rope';
+      const pal = isWood
+        ? { a: '#8b5a32', b: '#c98d52', c: '#e0b47c', d: '#7e512d', e: '#5b3a1e' }
+        : isRope
+        ? { a: '#6f4a28', b: '#ad7c4b', c: '#d0a36b', d: '#82552f', e: '#4e341e' }
+        : { a: '#8b806e', b: '#cfc2a8', c: '#e8dec5', d: '#7d7261', e: '#5c5243' };
 
       drawShadow(54, 24, 4, 8);
-      ctx.fillStyle = pal.a;
-      ctx.beginPath();
-      ctx.moveTo(cx - 46, gy - 2);
-      ctx.quadraticCurveTo(cx - 4, gy - 38, cx + 38, gy - 16);
-      ctx.lineTo(cx + 38, gy - 6);
-      ctx.quadraticCurveTo(cx - 4, gy - 26, cx - 46, gy + 8);
-      ctx.closePath();
-      ctx.fill();
+      // Back parapet / rail
+      if (!isRope) {
+        ctx.fillStyle = pal.a;
+        ctx.beginPath();
+        ctx.moveTo(cx - 46, gy - 2);
+        ctx.quadraticCurveTo(cx - 4, gy - 38, cx + 38, gy - 16);
+        ctx.lineTo(cx + 38, gy - 6);
+        ctx.quadraticCurveTo(cx - 4, gy - 26, cx - 46, gy + 8);
+        ctx.closePath();
+        ctx.fill();
+      }
 
+      // Deck
       const deckG = ctx.createLinearGradient(cx - 48, gy - 16, cx + 48, gy + 14);
       deckG.addColorStop(0, pal.b);
       deckG.addColorStop(0.5, pal.c);
@@ -589,41 +588,93 @@ class ProceduralSpriteStore {
       ctx.fillStyle = deckG;
       ctx.beginPath();
       ctx.moveTo(cx - 48, gy + 2);
-      ctx.quadraticCurveTo(cx - 6, gy - 30, cx + 38, gy - 10);
+      ctx.quadraticCurveTo(cx - 6, gy - (isRope ? 22 : 30), cx + 38, gy - 10);
       ctx.lineTo(cx + 50, gy + 6);
-      ctx.quadraticCurveTo(cx + 4, gy - 14, cx - 36, gy + 18);
+      ctx.quadraticCurveTo(cx + 4, gy - (isRope ? 8 : 14), cx - 36, gy + 18);
       ctx.closePath();
       ctx.fill();
 
+      // Extruded side skirt
       ctx.fillStyle = pal.d;
       ctx.beginPath();
       ctx.moveTo(cx - 36, gy + 18);
-      ctx.quadraticCurveTo(cx + 4, gy - 14, cx + 50, gy + 6);
-      ctx.lineTo(cx + 50, gy + 18);
-      ctx.quadraticCurveTo(cx + 6, gy - 2, cx - 36, gy + 26);
+      ctx.quadraticCurveTo(cx + 4, gy - (isRope ? 8 : 14), cx + 50, gy + 6);
+      ctx.lineTo(cx + 50, gy + (isRope ? 12 : 18));
+      ctx.quadraticCurveTo(cx + 6, gy - (isRope ? 2 : 2), cx - 36, gy + (isRope ? 23 : 26));
       ctx.closePath();
       ctx.fill();
 
-      ctx.strokeStyle = pal.c;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(cx - 36, gy + 12);
-      ctx.quadraticCurveTo(cx + 4, gy - 20, cx + 50, gy);
-      ctx.stroke();
-      ctx.strokeStyle = pal.e;
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-
-      ctx.strokeStyle = 'rgba(65,55,42,0.45)';
+      // Deck plank / stone joint seams
+      ctx.strokeStyle = isWood || isRope ? 'rgba(65,38,16,0.55)' : 'rgba(65,55,42,0.42)';
       ctx.lineWidth = 1.2;
-      for (let i = 1; i < 8; i++) {
-        const t = i / 8;
-        const px = cx - 36 + 86 * t;
-        const py = gy + 12 - Math.sin(t * Math.PI) * 18 - 12 * t;
+      const joints = isRope ? 10 : 8;
+      for (let i = 1; i < joints; i++) {
+        const t = i / joints;
+        const ax = cx - 46 + 84 * t;
+        const ay = gy + 2 - Math.sin(t * Math.PI) * (isRope ? 14 : 18) - 12 * t;
+        const bx = cx - 36 + 86 * t;
+        const by = gy + 16 - Math.sin(t * Math.PI) * (isRope ? 14 : 18) - 12 * t;
         ctx.beginPath();
-        ctx.moveTo(px, py - 2);
-        ctx.lineTo(px, py + 8);
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
         ctx.stroke();
+      }
+
+      if (isRope) {
+        // Wooden corner stakes + sagging twin catenary ropes
+        ctx.strokeStyle = '#5b3a1e';
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = 'round';
+        for (const [px, py] of [[cx - 46, gy + 2], [cx + 38, gy - 10], [cx - 36, gy + 18], [cx + 50, gy + 6]] as const) {
+          ctx.beginPath();
+          ctx.moveTo(px, py + 2);
+          ctx.lineTo(px, py - 18);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = '#e6c58a';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(cx - 46, gy - 15);
+        ctx.quadraticCurveTo(cx - 4, gy - 10, cx + 38, gy - 27);
+        ctx.moveTo(cx - 36, gy + 1);
+        ctx.quadraticCurveTo(cx + 7, gy + 6, cx + 50, gy - 11);
+        ctx.stroke();
+      } else if (isWood) {
+        // Vertical timber posts + top handrail
+        ctx.strokeStyle = pal.e;
+        ctx.lineWidth = 2.6;
+        for (let i = 0; i <= 4; i++) {
+          const t = i / 4;
+          const px = cx - 36 + 86 * t;
+          const py = gy + 16 - Math.sin(t * Math.PI) * 18 - 12 * t;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(px, py - 14);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = pal.c;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(cx - 36, gy + 2);
+        ctx.quadraticCurveTo(cx + 4, gy - 30, cx + 50, gy - 10);
+        ctx.stroke();
+      } else {
+        // Cut stone parapet coping & arch keystone
+        ctx.strokeStyle = pal.c;
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        ctx.moveTo(cx - 36, gy + 12);
+        ctx.quadraticCurveTo(cx + 4, gy - 20, cx + 50, gy);
+        ctx.stroke();
+        ctx.strokeStyle = pal.e;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        // Stone keystone cap at center of arch
+        ctx.fillStyle = '#efe6cf';
+        ctx.fillRect(cx + 3, gy - 10, 7, 6);
+        ctx.strokeStyle = pal.e;
+        ctx.lineWidth = 0.9;
+        ctx.strokeRect(cx + 3, gy - 10, 7, 6);
       }
       this.propSprites.set(key, c);
       return c;
@@ -854,8 +905,38 @@ class ProceduralSpriteStore {
         const ty = gy - 4 - tier * 36;
         const w = 24 - tier * 4.5;
         const h = 23 - tier * 2;
-        poly([[cx - w, ty - w * 0.5], [cx, ty], [cx, ty - h], [cx - w, ty - w * 0.5 - h]], '#efe5cd');
-        poly([[cx, ty], [cx + w, ty - w * 0.5], [cx + w, ty - w * 0.5 - h], [cx, ty - h]], '#d4c7ab');
+        poly([[cx - w, ty - w * 0.5], [cx, ty], [cx, ty - h], [cx - w, ty - w * 0.5 - h]], '#f3ead4');
+        poly([[cx, ty], [cx + w, ty - w * 0.5], [cx + w, ty - w * 0.5 - h], [cx, ty - h]], '#d1c3a5');
+
+        // Shoji lattice windows & ground-tier crimson doorway
+        if (tier === 0) {
+          poly(
+            [[cx - 10, ty - 5], [cx - 3, ty - 1.5], [cx - 3, ty - 15], [cx - 10, ty - 18.5]],
+            '#4a2518',
+            '#b82e28',
+            1.2
+          );
+          poly(
+            [[cx + 5, ty - 2.5], [cx + 15, ty - 7.5], [cx + 15, ty - 16], [cx + 5, ty - 11]],
+            'rgba(255, 226, 150, 0.72)',
+            '#6e472b',
+            1
+          );
+        } else {
+          poly(
+            [[cx - w * 0.7, ty - w * 0.35 - 4], [cx - w * 0.25, ty - w * 0.125 - 4], [cx - w * 0.25, ty - w * 0.125 - h * 0.68], [cx - w * 0.7, ty - w * 0.35 - h * 0.68]],
+            'rgba(255, 226, 150, 0.68)',
+            '#7a4e2d',
+            0.9
+          );
+          poly(
+            [[cx + w * 0.25, ty - w * 0.125 - 4], [cx + w * 0.7, ty - w * 0.35 - 4], [cx + w * 0.7, ty - w * 0.35 - h * 0.68], [cx + w * 0.25, ty - w * 0.125 - h * 0.68]],
+            'rgba(255, 220, 140, 0.55)',
+            '#6e472b',
+            0.9
+          );
+        }
+
         ctx.strokeStyle = '#b82e28';
         ctx.lineWidth = 2.2;
         ctx.beginPath();
@@ -869,7 +950,11 @@ class ProceduralSpriteStore {
 
         const rw = w + 14;
         const ry = ty - h + 3;
-        ctx.fillStyle = '#303b45';
+        const roofG = ctx.createLinearGradient(cx - rw, ry - 18, cx + rw, ry + 8);
+        roofG.addColorStop(0, '#445563');
+        roofG.addColorStop(0.5, '#303b45');
+        roofG.addColorStop(1, '#1d252c');
+        ctx.fillStyle = roofG;
         ctx.beginPath();
         ctx.moveTo(cx - rw, ry - rw * 0.34 - 5);
         ctx.quadraticCurveTo(cx - rw * 0.5, ry + 4, cx, ry + 8);
@@ -878,8 +963,8 @@ class ProceduralSpriteStore {
         ctx.quadraticCurveTo(cx - rw * 0.45, ry - 12, cx - rw, ry - rw * 0.34 - 5);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = '#c99b42';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = '#d9ae52';
+        ctx.lineWidth = 1.3;
         ctx.stroke();
       }
       ctx.strokeStyle = '#e6bd53';
@@ -916,6 +1001,7 @@ class ProceduralSpriteStore {
       poly([[cx - 38, gy - 44], [cx + 2, gy - 24], [cx + 8, gy - 52], [cx - 30, gy - 70]], '#574942', '#382e29', 1);
       poly([[cx - 30, gy - 70], [cx + 8, gy - 52], [cx + 18, gy - 70], [cx - 18, gy - 88]], '#6e5d54', '#382e29', 1);
 
+      // White barn doors with X cross-bracing
       poly([[cx + 10, gy + 8], [cx + 26, gy], [cx + 26, gy - 22], [cx + 10, gy - 14]], '#75211b', '#f5efe0', 1.8);
       ctx.strokeStyle = '#f5efe0';
       ctx.lineWidth = 1.4;
@@ -926,11 +1012,21 @@ class ProceduralSpriteStore {
       ctx.lineTo(cx + 10, gy - 14);
       ctx.stroke();
 
+      // Hay-loft window properly seated on the right gable wall
+      poly([[cx + 13, gy - 40], [cx + 23, gy - 45], [cx + 23, gy - 55], [cx + 13, gy - 50]], '#402418', '#f5efe0', 1.3);
+      ctx.strokeStyle = '#f5efe0';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(cx + 18, gy - 42.5);
+      ctx.lineTo(cx + 18, gy - 52.5);
+      ctx.moveTo(cx + 13, gy - 45);
+      ctx.lineTo(cx + 23, gy - 50);
+      ctx.stroke();
+
+      // Cupola & copper weathervane
       poly([[cx - 10, gy - 76], [cx - 2, gy - 72], [cx - 2, gy - 82], [cx - 10, gy - 86]], '#f2ebd9');
       poly([[cx - 2, gy - 72], [cx + 6, gy - 76], [cx + 6, gy - 86], [cx - 2, gy - 82]], '#d6ceba');
       poly([[cx - 12, gy - 86], [cx - 2, gy - 81], [cx + 8, gy - 86], [cx - 2, gy - 95]], '#574942');
-      // Hay-loft window & copper weathervane
-      poly([[cx - 18, gy - 44], [cx - 10, gy - 40], [cx - 10, gy - 50], [cx - 18, gy - 54]], '#47281c', '#f5efe0', 1.2);
       ctx.strokeStyle = '#e6c253';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
@@ -1129,43 +1225,57 @@ class ProceduralSpriteStore {
         return c;
       }
 
-      ctx.fillStyle = '#52341e';
-      ctx.fillRect(cx - 6, gy - 26, 12, 29);
-      ctx.fillStyle = '#785032';
-      ctx.fillRect(cx - 5, gy - 25, 4, 27);
+      // Tapered trunk with buttress flare & highlight
+      const pineTrunkG = ctx.createLinearGradient(cx - 8, gy, cx + 8, gy);
+      pineTrunkG.addColorStop(0, '#855836');
+      pineTrunkG.addColorStop(0.55, '#593922');
+      pineTrunkG.addColorStop(1, '#362011');
+      ctx.fillStyle = pineTrunkG;
+      ctx.beginPath();
+      ctx.moveTo(cx - 9, gy + 4);
+      ctx.quadraticCurveTo(cx - 5.5, gy - 10, cx - 5, gy - 30);
+      ctx.lineTo(cx + 5, gy - 30);
+      ctx.quadraticCurveTo(cx + 6, gy - 10, cx + 9.5, gy + 4);
+      ctx.closePath();
+      ctx.fill();
 
       const isCypress = prop === 'tree_cypress';
       const cols = isCypress
-        ? ['#183b24', '#245435', '#347349', '#499460']
-        : ['#15381f', '#1f522d', '#2e703f', '#459457'];
-      const tiers = isCypress ? 7 : 5;
+        ? ['#13301d', '#1e4a2e', '#2e6b43', '#468f5d', '#62b377']
+        : ['#102e18', '#1b4a28', '#2a693b', '#3f8c50', '#63b572'];
+      const tiers = isCypress ? 8 : 6;
       for (let t = 0; t < tiers; t++) {
-        const ty = gy - 22 - t * (isCypress ? 16 : 22);
-        const tw = isCypress ? 18 - t * 1.9 : 38 - t * 6.5;
-        const puffs = isCypress ? 7 : 11;
+        const ty = gy - 22 - t * (isCypress ? 14 : 18.5);
+        const tw = isCypress ? 17 - t * 1.65 : 37 - t * 5.2;
+        const puffs = isCypress ? 9 : 13;
         for (let p = 0; p < puffs; p++) {
           const u = p / (puffs - 1) - 0.5;
-          const px = cx + u * tw * 1.9;
-          const py = ty + Math.abs(u) * (isCypress ? 4 : 11) - (1 - Math.abs(u) * 2) * 8;
-          const pr = (isCypress ? 8 : 11) - t * 0.7;
+          const jitterX = (hash2d(t * 17 + p, 3, v) - 0.5) * 4.5;
+          const jitterY = (hash2d(t * 17 + p, 7, v) - 0.5) * 4.5;
+          const px = cx + u * tw * 1.85 + jitterX;
+          const py = ty + Math.abs(u) * (isCypress ? 4.5 : 10.5) - (1 - Math.abs(u) * 2) * 7 + jitterY;
+          const pr = (isCypress ? 7.2 : 10.2) - t * 0.65 + hash2d(t, p, v) * 2.2;
           ctx.fillStyle = cols[0];
           ctx.beginPath();
-          ctx.arc(px + 1.5, py + 3.5, pr, 0, Math.PI * 2);
+          ctx.ellipse(px + 1.6, py + 3.2, pr * 1.05, pr * 0.78, 0, 0, Math.PI * 2);
           ctx.fill();
-          const ci = u < -0.1 ? 3 : u < 0.2 ? 2 : 1;
+          const ci = u < -0.22 ? 4 : u < 0.02 ? 3 : u < 0.25 ? 2 : 1;
           ctx.fillStyle = cols[ci];
           ctx.beginPath();
-          ctx.arc(px, py, pr * 0.92, 0, Math.PI * 2);
+          ctx.ellipse(px, py, pr * 0.94, pr * 0.72, u * 0.35, 0, Math.PI * 2);
           ctx.fill();
         }
       }
-      ctx.fillStyle = cols[3];
-      ctx.beginPath();
-      ctx.moveTo(cx - 5, gy - 22 - tiers * (isCypress ? 16 : 22) + 8);
-      ctx.lineTo(cx, gy - 22 - tiers * (isCypress ? 16 : 22) - 14);
-      ctx.lineTo(cx + 5, gy - 22 - tiers * (isCypress ? 16 : 22) + 8);
-      ctx.closePath();
-      ctx.fill();
+      // Soft feathered evergreen tip
+      const topY = gy - 22 - tiers * (isCypress ? 14 : 18.5);
+      for (let k = 0; k < 5; k++) {
+        const ky = topY + 6 - k * 3.8;
+        const kr = Math.max(2.2, 6.2 - k * 1.0);
+        ctx.fillStyle = k > 2 ? cols[4] : cols[3];
+        ctx.beginPath();
+        ctx.ellipse(cx - 0.6, ky, kr * 0.8, kr, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       this.propSprites.set(key, c);
       return c;
@@ -1494,14 +1604,55 @@ class ProceduralSpriteStore {
       ctx.font = 'bold 14px system-ui';
       ctx.textAlign = 'center';
       ctx.fillText(toolId === 'sculpt_raise' ? '▲' : toolId === 'sculpt_lower' ? '▼' : '▬', cx, 16);
-    } else if (toolId.startsWith('prop_')) {
-      const prop = toolId === 'prop_tree_auto' ? biome.defaultTree : (toolId.replace('prop_', '') as PropType);
-      const sp = this.getModernPropSprite(prop, propRot);
-      ctx.drawImage(sp, 10, 12, sp.width - 20, sp.height - 16, 10, 0, 52, 54);
-    } else if (toolId.startsWith('bldg_')) {
-      const btype = toolId.replace('bldg_', '') as BuildingType;
-      const sp = this.getModernBuildingSprite(btype, theme, rot, style, 1);
-      ctx.drawImage(sp, 40, 0, 280, 260, 6, 0, 60, 55);
+    } else if (toolId.startsWith('prop_') || toolId.startsWith('bldg_')) {
+      const sp = toolId.startsWith('prop_')
+        ? this.getModernPropSprite(
+            toolId === 'prop_tree_auto' ? biome.defaultTree : (toolId.replace('prop_', '') as PropType),
+            propRot
+          )
+        : this.getModernBuildingSprite(toolId.replace('bldg_', '') as BuildingType, theme, rot, style, 1);
+
+      let sx = toolId.startsWith('prop_') ? 10 : 40;
+      let sy = toolId.startsWith('prop_') ? 12 : 0;
+      let sw = toolId.startsWith('prop_') ? sp.width - 20 : 280;
+      let sh = toolId.startsWith('prop_') ? sp.height - 16 : 260;
+
+      try {
+        const spCtx = sp.getContext('2d');
+        if (spCtx && typeof spCtx.getImageData === 'function') {
+          const data = spCtx.getImageData(0, 0, sp.width, sp.height).data;
+          let minX = sp.width;
+          let minY = sp.height;
+          let maxX = 0;
+          let maxY = 0;
+          for (let y = 0; y < sp.height; y += 2) {
+            for (let x = 0; x < sp.width; x += 2) {
+              if (data[(y * sp.width + x) * 4 + 3] > 18) {
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+              }
+            }
+          }
+          if (maxX > minX && maxY > minY) {
+            const pad = 4;
+            sx = Math.max(0, minX - pad);
+            sy = Math.max(0, minY - pad);
+            sw = Math.min(sp.width - sx, maxX - minX + pad * 2);
+            sh = Math.min(sp.height - sy, maxY - minY + pad * 2);
+          }
+        }
+      } catch {
+        // Fallback to default crop bounds
+      }
+
+      const maxW = 62;
+      const maxH = 50;
+      const fit = Math.min(maxW / Math.max(1, sw), maxH / Math.max(1, sh));
+      const dw = sw * fit;
+      const dh = sh * fit;
+      ctx.drawImage(sp, sx, sy, sw, sh, (c.width - dw) / 2, (c.height - dh) / 2 + 1, dw, dh);
     }
 
     const url = c.toDataURL();

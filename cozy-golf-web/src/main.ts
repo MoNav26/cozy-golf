@@ -104,6 +104,15 @@ let lastPaintedKey = '';
 let lastHudTick = 0;
 let lastWindDialKey = '';
 let toastTimer: number | null = null;
+let lastRenderedModal: ModalId = 'none';
+type HoleSortMode = 'order' | 'rating' | 'par' | 'yards' | 'name';
+let holeSortMode: HoleSortMode = 'order';
+const expandedHoleIds = new Set<string>();
+let renamingHoleId: string | null = null;
+let lastHoleListKey = '';
+const expandedStaffIds = new Set<string>();
+const expandedBuildingIds = new Set<string>();
+const collapsedResortGroups = new Set<string>();
 
 interface ActivePointer {
   x: number;
@@ -1060,6 +1069,22 @@ function renderHud(): void {
             <span id="holes-header">Holes (${state.holes.length}/18)</span>
             <span id="holes-par-total">P0</span>
           </div>
+          <div class="hole-sort-bar" aria-label="Sort holes">
+            ${(
+              [
+                ['order', '#'],
+                ['rating', '★'],
+                ['par', 'Par'],
+                ['yards', 'Yds'],
+                ['name', 'A-Z'],
+              ] as const
+            )
+              .map(
+                ([m, lbl]) =>
+                  `<button class="hole-sort-btn ${holeSortMode === m ? 'active' : ''}" data-action="sort-holes" data-val="${m}" title="Sort holes by ${m}">${lbl}</button>`
+              )
+              .join('')}
+          </div>
           <div class="hole-list" id="hole-list-body"></div>
         </div>
 
@@ -1460,33 +1485,74 @@ function updateHudTick(): void {
 
   const holeList = document.getElementById('hole-list-body');
   if (holeList) {
-    if (state.holes.length === 0) {
-      holeList.innerHTML = '<div style="font-size:11.5px;color:var(--text-muted)">No holes yet! Use Holes → New Hole below.</div>';
-    } else {
-      holeList.innerHTML = state.holes
-        .map((h, i) => {
-          const avg = h.playsToday > 0 ? ` • Avg ${(h.totalStrokes / h.playsToday).toFixed(1)}` : '';
-          return `
-          <div class="hole-row" data-action="focus-hole" data-val="${i}">
-            <div class="hole-row-top">
-              <span>${h.isSignature ? '⭐ ' : ''}#${h.number} ${escapeHtml(h.name)}</span>
-              <div style="display:flex;align-items:center;gap:4px">
-                <span style="color:var(--accent-gold)">P${h.ratings.par} • ${h.ratings.overall.toFixed(1)}★</span>
-                <button class="btn btn-primary btn-mini" data-action="play-single-hole" data-val="${i}" title="Play Hole #${h.number}">▶</button>
-              </div>
-            </div>
-            <div style="font-size:9.5px;color:var(--text-muted);margin-bottom:4px">
-              <span style="color:#8effb4;font-weight:700">${escapeHtml(h.ratings.archetypeLabel)}</span> • ${h.ratings.yards}y${avg}
-            </div>
-            <div class="mini-bars">
-              <div>Len<div class="mini-bar-track"><div class="mini-bar-fill" style="width:${h.ratings.lengthScore}%;background:#59c987"></div></div></div>
-              <div>Dif<div class="mini-bar-track"><div class="mini-bar-fill" style="width:${h.ratings.difficulty}%;background:#f08a5d"></div></div></div>
-              <div>Img<div class="mini-bar-track"><div class="mini-bar-fill" style="width:${h.ratings.imagination}%;background:#6ec1e4"></div></div></div>
-              <div>Bty<div class="mini-bar-track"><div class="mini-bar-fill" style="width:${h.ratings.beauty}%;background:#e88cd4"></div></div></div>
-            </div>
-          </div>`;
-        })
-        .join('');
+    const activeEl = document.activeElement as HTMLElement | null;
+    const editingHoleInput = Boolean(activeEl && activeEl.id === 'hole-rename-input' && holeList.contains(activeEl));
+    if (!editingHoleInput) {
+      const holeKey = `${holeSortMode}|${renamingHoleId || ''}|${Array.from(expandedHoleIds).join(',')}|${state.holes
+        .map((h) => `${h.id}:${h.number}:${h.name}:${h.ratings.par}:${h.ratings.overall.toFixed(1)}:${h.playsToday}`)
+        .join(';')}`;
+      if (holeKey !== lastHoleListKey || holeList.innerHTML === '') {
+        lastHoleListKey = holeKey;
+        const prevScroll = holeList.scrollTop;
+        if (state.holes.length === 0) {
+          holeList.innerHTML = '<div style="font-size:11.5px;color:var(--text-muted)">No holes yet! Use Holes → New Hole below.</div>';
+        } else {
+          const indexed = state.holes.map((h, i) => ({ h, i }));
+          if (holeSortMode === 'rating') indexed.sort((a, b) => b.h.ratings.overall - a.h.ratings.overall);
+          else if (holeSortMode === 'par') indexed.sort((a, b) => b.h.ratings.par - a.h.ratings.par || a.i - b.i);
+          else if (holeSortMode === 'yards') indexed.sort((a, b) => b.h.ratings.yards - a.h.ratings.yards);
+          else if (holeSortMode === 'name') indexed.sort((a, b) => a.h.name.localeCompare(b.h.name));
+
+          holeList.innerHTML = indexed
+            .map(({ h, i }) => {
+              const hid = String(h.id);
+              const isOpen = expandedHoleIds.has(hid) || renamingHoleId === hid;
+              const avg = h.playsToday > 0 ? ` • Avg ${(h.totalStrokes / h.playsToday).toFixed(1)}` : '';
+              const renameHtml =
+                renamingHoleId === hid
+                  ? `<div class="hole-rename-row">
+                      <input type="text" class="hole-rename-input" id="hole-rename-input" value="${escapeHtml(h.name)}" maxlength="36" data-hole-id="${escapeHtml(hid)}" />
+                      <button class="btn btn-primary btn-mini" data-action="save-rename-hole" data-val="${escapeHtml(hid)}" title="Save Name">✓</button>
+                      <button class="btn btn-mini" data-action="cancel-rename-hole" title="Cancel">✕</button>
+                    </div>`
+                  : '';
+              const detailsHtml = isOpen
+                ? `<div class="hole-details">
+                    ${renameHtml}
+                    <div style="font-size:9.5px;color:var(--text-muted);margin-bottom:4px">
+                      <span style="color:#8effb4;font-weight:700">${escapeHtml(h.ratings.archetypeLabel)}</span> • ${h.ratings.yards}y${avg}
+                    </div>
+                    <div class="mini-bars">
+                      <div>Len<div class="mini-bar-track"><div class="mini-bar-fill" style="width:${h.ratings.lengthScore}%;background:#59c987"></div></div></div>
+                      <div>Dif<div class="mini-bar-track"><div class="mini-bar-fill" style="width:${h.ratings.difficulty}%;background:#f08a5d"></div></div></div>
+                      <div>Img<div class="mini-bar-track"><div class="mini-bar-fill" style="width:${h.ratings.imagination}%;background:#6ec1e4"></div></div></div>
+                      <div>Bty<div class="mini-bar-track"><div class="mini-bar-fill" style="width:${h.ratings.beauty}%;background:#e88cd4"></div></div></div>
+                    </div>
+                    <div class="hole-detail-actions">
+                      <button class="btn btn-mini" data-action="move-hole-up" data-val="${i}" ${i === 0 ? 'disabled' : ''} title="Move Hole Earlier">▲</button>
+                      <button class="btn btn-mini" data-action="move-hole-down" data-val="${i}" ${i === state.holes.length - 1 ? 'disabled' : ''} title="Move Hole Later">▼</button>
+                      <button class="btn btn-mini" data-action="start-rename-hole" data-val="${escapeHtml(hid)}" title="Rename Hole">✎ Rename</button>
+                      <button class="btn btn-mini" data-action="focus-hole" data-val="${i}" title="Center Camera on Hole">⌖ Focus</button>
+                    </div>
+                  </div>`
+                : '';
+              return `
+              <div class="hole-row ${isOpen ? 'expanded' : 'compact'}">
+                <div class="hole-row-summary" data-action="toggle-hole-expand" data-val="${escapeHtml(hid)}">
+                  <span class="hole-row-name" title="${escapeHtml(h.name)}">${h.isSignature ? '⭐ ' : ''}#${h.number} ${escapeHtml(h.name)}</span>
+                  <div class="hole-row-meta">
+                    <span>P${h.ratings.par} • ${h.ratings.overall.toFixed(1)}★</span>
+                    <button class="btn btn-primary btn-mini" data-action="play-single-hole" data-val="${i}" title="Play Hole #${h.number}">▶</button>
+                    <span class="chevron-btn" aria-hidden="true">${isOpen ? '▴' : '▾'}</span>
+                  </div>
+                </div>
+                ${detailsHtml}
+              </div>`;
+            })
+            .join('');
+        }
+        holeList.scrollTop = prevScroll;
+      }
     }
   }
 
@@ -1560,6 +1626,18 @@ function renderSaveLoadModal(modeKind: 'save' | 'load'): string {
 }
 
 function renderModal(): void {
+  const prevCard = modalRoot.querySelector('.modal-card') as HTMLElement | null;
+  const preserveScroll = prevCard && modal === lastRenderedModal ? prevCard.scrollTop : 0;
+  lastRenderedModal = modal;
+
+  const setModalHtml = (html: string) => {
+    modalRoot.innerHTML = html;
+    if (preserveScroll > 0) {
+      const nextCard = modalRoot.querySelector('.modal-card') as HTMLElement | null;
+      if (nextCard) nextCard.scrollTop = preserveScroll;
+    }
+  };
+
   if (modal === 'none') {
     modalRoot.innerHTML = '';
     return;
@@ -1709,7 +1787,190 @@ function renderModal(): void {
     const demandText = feeDiff > 25 ? 'Overpriced' : feeDiff > 10 ? 'Pricey' : feeDiff < -15 ? 'Bargain' : 'Fair Value';
     const parcels = state.economy.unlockedParcels;
 
-    modalRoot.innerHTML = `
+    const calcBatchStaff = (list: typeof state.staff) => {
+      let avail = state.economy.cash;
+      let count = 0;
+      let total = 0;
+      const cands = list
+        .filter((s) => (s.level || 1) < 5)
+        .map((s) => ({ s, cost: getStaffUpgradeCost(s.role, s.level || 1) }))
+        .sort((a, b) => a.cost - b.cost);
+      for (const c of cands) {
+        if (avail >= c.cost) {
+          avail -= c.cost;
+          total += c.cost;
+          count++;
+        }
+      }
+      return { count, total, upgradeable: cands.length };
+    };
+
+    const calcBatchBuildings = (list: typeof state.buildings) => {
+      let avail = state.economy.cash;
+      let count = 0;
+      let total = 0;
+      const cands = list
+        .filter((b) => (b.level || 1) < 6)
+        .map((b) => ({ b, cost: getBuildingUpgradeCost(b.type, b.level || 1) }))
+        .sort((a, b) => a.cost - b.cost);
+      for (const c of cands) {
+        if (avail >= c.cost) {
+          avail -= c.cost;
+          total += c.cost;
+          count++;
+        }
+      }
+      return { count, total, upgradeable: cands.length };
+    };
+
+    const allStaffBatch = calcBatchStaff(state.staff);
+    const allBldgBatch = calcBatchBuildings(state.buildings);
+
+    const staffRoles: StaffRole[] = ['groundskeeper', 'drinkcart', 'marshal'];
+    const staffGroupsHtml = staffRoles
+      .map((role) => {
+        const members = state.staff.filter((s) => s.role === role);
+        if (members.length === 0) return '';
+        const grpKey = `staff:${role}`;
+        const grpCollapsed = collapsedResortGroups.has(grpKey);
+        const batch = calcBatchStaff(members);
+        const roleLabel = getStaffRoleLabel(role);
+        return `
+          <div class="resort-group">
+            <div class="resort-group-head">
+              <div class="resort-group-title" style="cursor:pointer" data-action="toggle-resort-group" data-val="${grpKey}">
+                <span>${grpCollapsed ? '▸' : '▾'}</span>
+                <span>${roleLabel}s</span>
+                <span class="resort-group-count">${members.length}</span>
+              </div>
+              ${
+                batch.upgradeable > 0
+                  ? `<button class="btn ${batch.count > 0 ? 'btn-primary' : ''}" data-action="upgrade-role-staff" data-val="${role}" ${batch.count === 0 ? 'disabled' : ''} title="Upgrade affordable ${roleLabel}s by 1 level">⬆ All ${roleLabel}s (${batch.count}/${batch.upgradeable} · $${batch.total.toLocaleString()})</button>`
+                  : '<span style="color:var(--accent-gold);font-size:10.5px;font-weight:700">ALL MAX</span>'
+              }
+            </div>
+            ${
+              grpCollapsed
+                ? ''
+                : members
+                    .map((s) => {
+                      const lv = s.level || 1;
+                      const isOpen = expandedStaffIds.has(s.id);
+                      const cost = lv < 5 ? getStaffUpgradeCost(s.role, lv) : 0;
+                      const canAfford = lv < 5 && state.economy.cash >= cost;
+                      const rev = s.role === 'drinkcart' ? Math.round(14 * (1 + (lv - 1) * 0.25)) : 0;
+                      return `
+                <div class="resort-list-row">
+                  <div class="resort-row-top">
+                    <div class="resort-row-main" data-action="toggle-staff-expand" data-val="${escapeHtml(s.id)}">
+                      <span class="chevron-btn">${isOpen ? '▴' : '▾'}</span>
+                      <strong style="font-size:12px">${escapeHtml(s.name)}</strong>
+                      ${renderLevelPips(lv, 5)}
+                      <span style="font-size:10.5px;color:var(--text-muted)">Lv.${lv} • $${s.wage}/d</span>
+                    </div>
+                    <div style="display:flex;gap:5px;align-items:center">
+                      ${
+                        lv < 5
+                          ? `<button class="btn ${canAfford ? 'btn-primary' : ''}" data-action="upgrade-staff" data-val="${escapeHtml(s.id)}" ${canAfford ? '' : 'disabled'}>⬆ Lv.${lv + 1} ($${cost.toLocaleString()})</button>`
+                          : '<span style="color:var(--accent-gold);font-size:10.5px;font-weight:700">MAX</span>'
+                      }
+                    </div>
+                  </div>
+                  ${
+                    isOpen
+                      ? `<div class="resort-row-details">
+                          <span>Wage: <strong style="color:#ffadad">-$${s.wage}/d</strong> • ${rev ? `Sales: <strong style="color:#8effb4">+$${rev}/srv</strong>` : 'Course Support'}</span>
+                          <div style="display:flex;gap:5px">
+                            <button class="btn btn-mini" data-action="focus-staff" data-val="${escapeHtml(s.id)}">⌖ Locate</button>
+                            <button class="btn btn-danger btn-mini" data-action="fire" data-val="${escapeHtml(s.id)}">Fire</button>
+                          </div>
+                        </div>`
+                      : ''
+                  }
+                </div>`;
+                    })
+                    .join('')
+            }
+          </div>`;
+      })
+      .join('');
+
+    const bldgByType = new Map<string, typeof state.buildings>();
+    for (const b of state.buildings) {
+      const arr = bldgByType.get(b.type) || [];
+      arr.push(b);
+      bldgByType.set(b.type, arr);
+    }
+    const bldgGroupsHtml = Array.from(bldgByType.entries())
+      .map(([btype, list]) => {
+        const info = BUILDING_INFO[btype as keyof typeof BUILDING_INFO];
+        const grpKey = `bldg:${btype}`;
+        const grpCollapsed = collapsedResortGroups.has(grpKey);
+        const batch = calcBatchBuildings(list);
+        return `
+          <div class="resort-group">
+            <div class="resort-group-head">
+              <div class="resort-group-title" style="cursor:pointer" data-action="toggle-resort-group" data-val="${grpKey}">
+                <span>${grpCollapsed ? '▸' : '▾'}</span>
+                <span>${info.label}</span>
+                <span class="resort-group-count">${list.length}</span>
+              </div>
+              ${
+                batch.upgradeable > 0
+                  ? `<button class="btn ${batch.count > 0 ? 'btn-primary' : ''}" data-action="upgrade-type-buildings" data-val="${btype}" ${batch.count === 0 ? 'disabled' : ''} title="Upgrade affordable ${info.label}s by 1 level">⬆ All ${info.label}s (${batch.count}/${batch.upgradeable} · $${batch.total.toLocaleString()})</button>`
+                  : '<span style="color:var(--accent-gold);font-size:10.5px;font-weight:700">ALL MAX</span>'
+              }
+            </div>
+            ${
+              grpCollapsed
+                ? ''
+                : list
+                    .map((b, idx) => {
+                      const lv = b.level || 1;
+                      const isOpen = expandedBuildingIds.has(b.id);
+                      const cost = lv < 6 ? getBuildingUpgradeCost(b.type, lv) : 0;
+                      const canAfford = lv < 6 && state.economy.cash >= cost;
+                      const scaledFee = Math.round(info.visitFee * (1 + (lv - 1) * 0.3));
+                      const scaledUpkeep = Math.round(info.upkeep * (1 + (lv - 1) * 0.18));
+                      const scaledCap = Math.round(info.capacityBonus * (1 + (lv - 1) * 0.3));
+                      const refund = Math.round(info.cost * 0.5);
+                      return `
+                <div class="resort-list-row">
+                  <div class="resort-row-top">
+                    <div class="resort-row-main" data-action="toggle-bldg-expand" data-val="${escapeHtml(b.id)}">
+                      <span class="chevron-btn">${isOpen ? '▴' : '▾'}</span>
+                      <strong style="font-size:12px">${info.label}${list.length > 1 ? ` #${idx + 1}` : ''}</strong>
+                      ${renderLevelPips(lv, 6)}
+                      <span style="font-size:10.5px;color:var(--text-muted)">Lv.${lv} • ${styleLabel(b.style)}</span>
+                    </div>
+                    <div style="display:flex;gap:5px;align-items:center">
+                      ${
+                        lv < 6
+                          ? `<button class="btn ${canAfford ? 'btn-primary' : ''}" data-action="upgrade-building" data-val="${escapeHtml(b.id)}" ${canAfford ? '' : 'disabled'}>⬆ Lv.${lv + 1} ($${cost.toLocaleString()})</button>`
+                          : '<span style="color:var(--accent-gold);font-size:10.5px;font-weight:700">MAX</span>'
+                      }
+                    </div>
+                  </div>
+                  ${
+                    isOpen
+                      ? `<div class="resort-row-details">
+                          <span>Fee: <strong style="color:#8effb4">+$${scaledFee}</strong> • Upkeep: <strong style="color:#ffadad">-$${scaledUpkeep}/d</strong> • Cap: <strong>+${scaledCap}</strong></span>
+                          <div style="display:flex;gap:5px">
+                            <button class="btn btn-mini" data-action="focus-building" data-val="${escapeHtml(b.id)}">⌖ Locate</button>
+                            <button class="btn btn-danger btn-mini" data-action="demolish-building" data-val="${escapeHtml(b.id)}">Sell +$${refund.toLocaleString()}</button>
+                          </div>
+                        </div>`
+                      : ''
+                  }
+                </div>`;
+                    })
+                    .join('')
+            }
+          </div>`;
+      })
+      .join('');
+
+    setModalHtml(`
       <div class="modal-backdrop" data-action="backdrop-close">
         <div class="modal-card">
           <div class="modal-title-row">
@@ -1750,36 +2011,30 @@ function renderModal(): void {
               .join('')}
           </div>
 
-          <h4 style="color:var(--accent-gold);margin:14px 0 6px 0">${SVG_ICONS.staff} Staff Roster (${state.staff.length})</h4>
+          <div class="resort-section-head">
+            <h4>${SVG_ICONS.staff} Staff Roster (${state.staff.length})</h4>
+            ${
+              allStaffBatch.upgradeable > 0
+                ? `<button class="btn ${allStaffBatch.count > 0 ? 'btn-gold' : ''}" data-action="upgrade-all-staff" ${allStaffBatch.count === 0 ? 'disabled' : ''}>⬆ Upgrade All Staff (${allStaffBatch.count}/${allStaffBatch.upgradeable} · $${allStaffBatch.total.toLocaleString()})</button>`
+                : ''
+            }
+          </div>
           <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
             <button class="btn" data-action="hire" data-val="groundskeeper">+ Groundskeeper ($400)</button>
             <button class="btn" data-action="hire" data-val="drinkcart">+ Drink Cart ($600)</button>
             <button class="btn" data-action="hire" data-val="marshal">+ Marshal ($500)</button>
           </div>
-          ${
-            state.staff.length === 0
-              ? '<div style="font-size:12px;color:var(--text-muted)">No staff hired yet.</div>'
-              : state.staff
-                  .map(
-                    (s) => `
-              <div class="setting-row" style="padding:5px 0">
-                <span>${escapeHtml(s.name)} <em style="color:var(--text-muted)">(${escapeHtml(s.role)} • Lv.${s.level || 1}, $${s.wage}/d)</em></span>
-                <div style="display:flex;gap:5px;flex-wrap:wrap">
-                  ${(s.level || 1) < 5 ? `<button class="btn" data-action="upgrade-staff" data-val="${escapeHtml(s.id)}" title="Upgrade to Level ${(s.level || 1) + 1}">⬆ Lv.${(s.level || 1) + 1} ($${getStaffUpgradeCost(s.role, s.level || 1).toLocaleString()})</button>` : ''}
-                  <button class="btn btn-danger" data-action="fire" data-val="${escapeHtml(s.id)}">Fire</button>
-                </div>
-              </div>`
-                  )
-                  .join('')
-          }
+          ${state.staff.length === 0 ? '<div style="font-size:12px;color:var(--text-muted)">No staff hired yet.</div>' : staffGroupsHtml}
 
-          <h4 style="color:var(--accent-gold);margin:14px 0 6px 0">${SVG_ICONS.facility} Facility Upgrades</h4>
-          ${state.buildings
-            .map(
-              (b) =>
-                `<div class="setting-row" style="padding:5px 0"><span>${BUILDING_INFO[b.type].label} <em style="color:var(--text-muted)">(Lv.${b.level || 1})</em></span>${(b.level || 1) < 6 ? `<button class="btn" data-action="upgrade-building" data-val="${escapeHtml(b.id)}">⬆ Lv.${(b.level || 1) + 1} ($${getBuildingUpgradeCost(b.type, b.level || 1).toLocaleString()})</button>` : '<span style="color:var(--accent-gold);font-size:11px">MAX</span>'}</div>`
-            )
-            .join('')}
+          <div class="resort-section-head">
+            <h4>${SVG_ICONS.facility} Facilities (${state.buildings.length})</h4>
+            ${
+              allBldgBatch.upgradeable > 0
+                ? `<button class="btn ${allBldgBatch.count > 0 ? 'btn-gold' : ''}" data-action="upgrade-all-buildings" ${allBldgBatch.count === 0 ? 'disabled' : ''}>⬆ Upgrade All Facilities (${allBldgBatch.count}/${allBldgBatch.upgradeable} · $${allBldgBatch.total.toLocaleString()})</button>`
+                : ''
+            }
+          </div>
+          ${state.buildings.length === 0 ? '<div style="font-size:12px;color:var(--text-muted)">No buildings placed yet.</div>' : bldgGroupsHtml}
 
           <h4 style="color:var(--accent-gold);margin:14px 0 6px 0">${SVG_ICONS.ledger} Daily Financial Ledger</h4>
           ${
@@ -1808,7 +2063,7 @@ function renderModal(): void {
           }
         </div>
       </div>
-    `;
+    `);
     return;
   }
 
@@ -1968,6 +2223,32 @@ function renderModal(): void {
     `;
   }
 }
+
+hudRoot.addEventListener('keydown', (e) => {
+  const inp = e.target as HTMLInputElement | null;
+  if (!inp || inp.id !== 'hole-rename-input') return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const holeId = inp.dataset.holeId || '';
+    const hole = state.holes.find((h) => String(h.id) === holeId);
+    const nextName = inp.value.trim();
+    if (hole && nextName) {
+      const snap = captureSnapshot(state);
+      hole.name = nextName;
+      pushUndoSnapshot(snap);
+      window.__cozyGolfDirty = true;
+      showToast(`Renamed Hole #${hole.number} to "${nextName}".`);
+    }
+    renamingHoleId = null;
+    lastHoleListKey = '';
+    updateHudTick();
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    renamingHoleId = null;
+    lastHoleListKey = '';
+    updateHudTick();
+  }
+});
 
 hudRoot.addEventListener('mouseover', (e) => {
   const el = (e.target as HTMLElement).closest('[data-tool-hover]') as HTMLElement | null;
@@ -2186,11 +2467,87 @@ document.addEventListener('click', (e) => {
       renderHud();
       break;
     case 'focus-hole': {
+      e.stopPropagation();
       const idx = Number(val);
       const hole = state.holes[idx];
       if (hole) {
         centerCameraOnGrid((hole.teeX + hole.greenX) / 2, (hole.teeY + hole.greenY) / 2);
         audioEngine.playSfx('ui_click', state.settings);
+      }
+      break;
+    }
+    case 'sort-holes': {
+      holeSortMode = (val as HoleSortMode) || 'order';
+      lastHoleListKey = '';
+      renderHud();
+      break;
+    }
+    case 'toggle-hole-expand': {
+      if (expandedHoleIds.has(val)) {
+        expandedHoleIds.delete(val);
+        if (renamingHoleId === val) renamingHoleId = null;
+      } else {
+        expandedHoleIds.add(val);
+      }
+      lastHoleListKey = '';
+      updateHudTick();
+      break;
+    }
+    case 'start-rename-hole': {
+      e.stopPropagation();
+      renamingHoleId = val;
+      expandedHoleIds.add(val);
+      lastHoleListKey = '';
+      updateHudTick();
+      const inp = document.getElementById('hole-rename-input') as HTMLInputElement | null;
+      if (inp) {
+        inp.focus();
+        inp.select();
+      }
+      break;
+    }
+    case 'save-rename-hole': {
+      e.stopPropagation();
+      const inp = document.getElementById('hole-rename-input') as HTMLInputElement | null;
+      const hole = state.holes.find((h) => String(h.id) === val);
+      const nextName = inp?.value.trim();
+      if (hole && nextName) {
+        const snap = captureSnapshot(state);
+        hole.name = nextName;
+        pushUndoSnapshot(snap);
+        window.__cozyGolfDirty = true;
+        showToast(`Renamed Hole #${hole.number} to "${nextName}".`);
+      }
+      renamingHoleId = null;
+      lastHoleListKey = '';
+      updateHudTick();
+      break;
+    }
+    case 'cancel-rename-hole': {
+      e.stopPropagation();
+      renamingHoleId = null;
+      lastHoleListKey = '';
+      updateHudTick();
+      break;
+    }
+    case 'move-hole-up':
+    case 'move-hole-down': {
+      e.stopPropagation();
+      const idx = Number(val);
+      const targetIdx = action === 'move-hole-up' ? idx - 1 : idx + 1;
+      if (idx >= 0 && targetIdx >= 0 && idx < state.holes.length && targetIdx < state.holes.length) {
+        const snap = captureSnapshot(state);
+        const [moved] = state.holes.splice(idx, 1);
+        state.holes.splice(targetIdx, 0, moved);
+        state.holes.forEach((h, i) => {
+          h.number = i + 1;
+        });
+        holeSortMode = 'order';
+        pushUndoSnapshot(snap);
+        window.__cozyGolfDirty = true;
+        lastHoleListKey = '';
+        renderHud();
+        showToast(`Moved "${moved.name}" to Hole #${moved.number}.`);
       }
       break;
     }
@@ -2277,6 +2634,35 @@ document.addEventListener('click', (e) => {
       if (modal === 'resort') renderModal();
       break;
     }
+    case 'upgrade-all-staff':
+    case 'upgrade-role-staff': {
+      const snap = captureSnapshot(state);
+      const targets = state.staff
+        .filter((s) => (s.level || 1) < 5 && (action === 'upgrade-all-staff' || s.role === val))
+        .sort((a, b) => getStaffUpgradeCost(a.role, a.level || 1) - getStaffUpgradeCost(b.role, b.level || 1));
+      let count = 0;
+      let spent = 0;
+      for (const s of targets) {
+        const cost = getStaffUpgradeCost(s.role, s.level || 1);
+        if (state.economy.cash < cost) break;
+        const res = upgradeStaff(state, s.id);
+        if (res.ok) {
+          count++;
+          spent += cost;
+        }
+      }
+      if (count > 0) {
+        pushUndoSnapshot(snap);
+        window.__cozyGolfDirty = true;
+        showToast(`Upgraded ${count} staff member${count === 1 ? '' : 's'} for $${spent.toLocaleString()}!`);
+      } else {
+        showToast('Not enough funds to upgrade staff.');
+      }
+      updateHudTick();
+      renderHud();
+      if (modal === 'resort') renderModal();
+      break;
+    }
     case 'upgrade-building': {
       const snap = captureSnapshot(state);
       const res = upgradeBuilding(state, val);
@@ -2288,6 +2674,77 @@ document.addEventListener('click', (e) => {
       updateHudTick();
       renderHud();
       if (modal === 'resort') renderModal();
+      break;
+    }
+    case 'upgrade-all-buildings':
+    case 'upgrade-type-buildings': {
+      const snap = captureSnapshot(state);
+      const targets = state.buildings
+        .filter((b) => (b.level || 1) < 6 && (action === 'upgrade-all-buildings' || b.type === val))
+        .sort((a, b) => getBuildingUpgradeCost(a.type, a.level || 1) - getBuildingUpgradeCost(b.type, b.level || 1));
+      let count = 0;
+      let spent = 0;
+      for (const b of targets) {
+        const cost = getBuildingUpgradeCost(b.type, b.level || 1);
+        if (state.economy.cash < cost) break;
+        const res = upgradeBuilding(state, b.id);
+        if (res.ok) {
+          count++;
+          spent += cost;
+        }
+      }
+      if (count > 0) {
+        pushUndoSnapshot(snap);
+        window.__cozyGolfDirty = true;
+        showToast(`Upgraded ${count} facilit${count === 1 ? 'y' : 'ies'} for $${spent.toLocaleString()}!`);
+      } else {
+        showToast('Not enough funds to upgrade facilities.');
+      }
+      updateHudTick();
+      renderHud();
+      if (modal === 'resort') renderModal();
+      break;
+    }
+    case 'toggle-staff-expand': {
+      if (expandedStaffIds.has(val)) expandedStaffIds.delete(val);
+      else expandedStaffIds.add(val);
+      if (modal === 'resort') renderModal();
+      break;
+    }
+    case 'toggle-bldg-expand': {
+      if (expandedBuildingIds.has(val)) expandedBuildingIds.delete(val);
+      else expandedBuildingIds.add(val);
+      if (modal === 'resort') renderModal();
+      break;
+    }
+    case 'toggle-resort-group': {
+      if (collapsedResortGroups.has(val)) collapsedResortGroups.delete(val);
+      else collapsedResortGroups.add(val);
+      if (modal === 'resort') renderModal();
+      break;
+    }
+    case 'focus-staff': {
+      const s = state.staff.find((x) => x.id === val);
+      if (s) {
+        state.selectedStaffId = s.id;
+        state.selectedEntityId = null;
+        centerCameraOnGrid(s.x, s.y);
+        modal = 'none';
+        renderModal();
+        renderHud();
+      }
+      break;
+    }
+    case 'focus-building': {
+      const b = state.buildings.find((x) => x.id === val);
+      if (b) {
+        state.selectedEntityId = b.id;
+        state.selectedStaffId = null;
+        centerCameraOnGrid(b.x + b.size / 2, b.y + b.size / 2);
+        modal = 'none';
+        renderModal();
+        renderHud();
+      }
       break;
     }
     case 'fire': {

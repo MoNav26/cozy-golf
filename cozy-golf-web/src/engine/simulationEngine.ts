@@ -303,8 +303,15 @@ function stepBalls(state: GameState, dt: number): void {
           0.12,
           Math.min(0.85, tinfo.rollFriction * Math.max(0.25, 1 - (b.backspin || 0) * 0.55) * 0.55)
         );
-        b.vx *= damp;
-        b.vy *= damp;
+        const lE = getTile(state, landTile.x + 1, landTile.y);
+        const lW = getTile(state, landTile.x - 1, landTile.y);
+        const lS = getTile(state, landTile.x, landTile.y + 1);
+        const lN = getTile(state, landTile.x, landTile.y - 1);
+        const landSlopeX = (lW?.elevation ?? landTile.elevation) - (lE?.elevation ?? landTile.elevation);
+        const landSlopeY = (lN?.elevation ?? landTile.elevation) - (lS?.elevation ?? landTile.elevation);
+        const kick = landTile.terrain === 'sand' ? 0.12 : 0.42;
+        b.vx = b.vx * damp + landSlopeX * kick;
+        b.vy = b.vy * damp + landSlopeY * kick;
         b.vz = 0;
         b.phase = 'rolling';
       }
@@ -337,8 +344,16 @@ function stepBalls(state: GameState, dt: number): void {
       const tW = getTile(state, tile.x - 1, tile.y);
       const tS = getTile(state, tile.x, tile.y + 1);
       const tN = getTile(state, tile.x, tile.y - 1);
-      const slopeX = ((tW?.elevation ?? tile.elevation) - (tE?.elevation ?? tile.elevation)) * 0.35;
-      const slopeY = ((tN?.elevation ?? tile.elevation) - (tS?.elevation ?? tile.elevation)) * 0.35;
+      const slopeStrength =
+        tile.terrain === 'green'
+          ? 1.05
+          : tile.terrain === 'fairway' || tile.terrain === 'tee' || tile.terrain === 'path'
+          ? 0.72
+          : tile.terrain === 'sand'
+          ? 0.22
+          : 0.45;
+      const slopeX = ((tW?.elevation ?? tile.elevation) - (tE?.elevation ?? tile.elevation)) * slopeStrength;
+      const slopeY = ((tN?.elevation ?? tile.elevation) - (tS?.elevation ?? tile.elevation)) * slopeStrength;
       b.vx += slopeX * dt;
       b.vy += slopeY * dt;
 
@@ -381,7 +396,9 @@ function stepBalls(state: GameState, dt: number): void {
         }
       }
 
-      if (Math.hypot(b.vx, b.vy) < 0.14) {
+      const slopeMag = Math.hypot(slopeX, slopeY);
+      const restSlopeCap = tile.terrain === 'green' ? 0.65 : 1.15;
+      if (Math.hypot(b.vx, b.vy) < 0.14 && (slopeMag < restSlopeCap || b.trail.length > 26)) {
         b.vx = 0;
         b.vy = 0;
         b.phase = 'stopped';

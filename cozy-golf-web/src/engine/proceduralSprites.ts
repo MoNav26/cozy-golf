@@ -899,8 +899,13 @@ class ProceduralSpriteStore {
     }
 
     if (prop === 'pagoda') {
-      drawShadow(46, 22, 10, 6);
-      poly([[cx, gy + 14], [cx - 30, gy - 1], [cx, gy - 16], [cx + 30, gy - 1]], '#968e80', '#635d52', 1);
+      drawShadow(46, 20, 10, 5);
+      // Extruded 3D stone foundation plinth
+      poly([[cx - 30, gy - 1], [cx, gy + 14], [cx, gy + 20], [cx - 30, gy + 5]], '#7c7568', '#524d44', 0.9);
+      poly([[cx, gy + 14], [cx + 30, gy - 1], [cx + 30, gy + 5], [cx, gy + 20]], '#635d52', '#47423a', 0.9);
+      poly([[cx, gy + 14], [cx - 30, gy - 1], [cx, gy - 16], [cx + 30, gy - 1]], '#a8a090', '#635d52', 1);
+
+      let topApexY = gy - 114;
       for (let tier = 0; tier < 3; tier++) {
         const ty = gy - 4 - tier * 36;
         const w = 24 - tier * 4.5;
@@ -916,6 +921,10 @@ class ProceduralSpriteStore {
             '#b82e28',
             1.2
           );
+          ctx.fillStyle = 'rgba(255, 220, 128, 0.85)';
+          ctx.beginPath();
+          ctx.arc(cx - 6.5, ty - 14.5, 1.8, 0, Math.PI * 2);
+          ctx.fill();
           poly(
             [[cx + 5, ty - 2.5], [cx + 15, ty - 7.5], [cx + 15, ty - 16], [cx + 5, ty - 11]],
             'rgba(255, 226, 150, 0.72)',
@@ -937,6 +946,7 @@ class ProceduralSpriteStore {
           );
         }
 
+        // Crimson corner pillars & upper frieze beam
         ctx.strokeStyle = '#b82e28';
         ctx.lineWidth = 2.2;
         ctx.beginPath();
@@ -950,32 +960,59 @@ class ProceduralSpriteStore {
 
         const rw = w + 14;
         const ry = ty - h + 3;
+        topApexY = ry - 22;
         const roofG = ctx.createLinearGradient(cx - rw, ry - 18, cx + rw, ry + 8);
-        roofG.addColorStop(0, '#445563');
+        roofG.addColorStop(0, '#4a5d6c');
         roofG.addColorStop(0.5, '#303b45');
-        roofG.addColorStop(1, '#1d252c');
+        roofG.addColorStop(1, '#1b2229');
         ctx.fillStyle = roofG;
         ctx.beginPath();
         ctx.moveTo(cx - rw, ry - rw * 0.34 - 5);
         ctx.quadraticCurveTo(cx - rw * 0.5, ry + 4, cx, ry + 8);
         ctx.quadraticCurveTo(cx + rw * 0.5, ry + 4, cx + rw, ry - rw * 0.34 - 5);
-        ctx.quadraticCurveTo(cx + rw * 0.45, ry - 12, cx, ry - 22);
+        ctx.quadraticCurveTo(cx + rw * 0.45, ry - 12, cx, topApexY);
         ctx.quadraticCurveTo(cx - rw * 0.45, ry - 12, cx - rw, ry - rw * 0.34 - 5);
         ctx.closePath();
         ctx.fill();
         ctx.strokeStyle = '#d9ae52';
         ctx.lineWidth = 1.3;
         ctx.stroke();
+
+        // Roof hip ridge ribs converging to apex
+        ctx.strokeStyle = 'rgba(224, 185, 98, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx, topApexY);
+        ctx.lineTo(cx, ry + 7);
+        ctx.moveTo(cx, topApexY);
+        ctx.quadraticCurveTo(cx - rw * 0.48, ry - 10, cx - rw, ry - rw * 0.34 - 5);
+        ctx.moveTo(cx, topApexY);
+        ctx.quadraticCurveTo(cx + rw * 0.48, ry - 10, cx + rw, ry - rw * 0.34 - 5);
+        ctx.stroke();
       }
+
+      // Solidly anchored golden sorin spire atop tier-2 roof apex (zero gap)
+      ctx.fillStyle = '#c99b38';
+      ctx.beginPath();
+      ctx.ellipse(cx, topApexY + 1, 5.5, 2.6, 0, 0, Math.PI * 2);
+      ctx.fill();
       ctx.strokeStyle = '#e6bd53';
       ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.moveTo(cx, gy - 128);
-      ctx.lineTo(cx, gy - 148);
+      ctx.moveTo(cx, topApexY + 1);
+      ctx.lineTo(cx, topApexY - 26);
       ctx.stroke();
-      ctx.fillStyle = '#ffe285';
+      ctx.strokeStyle = '#ffe285';
+      ctx.lineWidth = 1.3;
+      for (const ryOff of [6, 11, 16]) {
+        ctx.beginPath();
+        ctx.moveTo(cx - 3.6 + ryOff * 0.1, topApexY - ryOff);
+        ctx.lineTo(cx + 3.6 - ryOff * 0.1, topApexY - ryOff);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#ffe588';
       ctx.beginPath();
-      ctx.arc(cx, gy - 149, 2.8, 0, Math.PI * 2);
+      ctx.arc(cx, topApexY - 27.5, 2.8, 0, Math.PI * 2);
       ctx.fill();
 
       this.propSprites.set(key, c);

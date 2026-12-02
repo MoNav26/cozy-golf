@@ -75,6 +75,7 @@ import type {
   StaffRole,
   ToolCategory,
   ToolId,
+  UiTheme,
 } from './types';
 import { liePreviewSvg, SVG_ICONS, windCompassSvg } from './ui/icons';
 import { renderTutorialOverlay, TUTORIAL_STEPS, type TutorialStepId } from './ui/tutorial';
@@ -96,6 +97,9 @@ let desktopSelectClickPending = false;
 let rightDragMoved = false;
 let rightDownX = 0;
 let rightDownY = 0;
+let lastRightClickMs = 0;
+let lastRightClickX = 0;
+let lastRightClickY = 0;
 let needsModalBgRender = true;
 let panStartX = 0;
 let panStartY = 0;
@@ -185,16 +189,53 @@ function writeUiPref(key: string, val: string): void {
   }
 }
 
+const UI_THEME_LIST: ReadonlyArray<{ id: UiTheme; label: string; short: string; isLight: boolean; swatch: string }> = [
+  { id: 'dark', label: 'Dark Emerald', short: 'Dark Green', isLight: false, swatch: '#1c6b41' },
+  { id: 'dark_blue', label: 'Dark Blue', short: 'Dark Blue', isLight: false, swatch: '#20518c' },
+  { id: 'light', label: 'Light Blue', short: 'Light Blue', isLight: true, swatch: '#86c5ff' },
+  { id: 'light_green', label: 'Light Green', short: 'Light Green', isLight: true, swatch: '#7ee0a6' },
+];
+
+function normalizeUiTheme(raw: unknown): UiTheme {
+  return raw === 'dark_blue' || raw === 'light' || raw === 'light_green' ? raw : 'dark';
+}
+
+function getUiThemeMeta(theme: UiTheme) {
+  return UI_THEME_LIST.find((t) => t.id === theme) || UI_THEME_LIST[0];
+}
+
+function isLightUiTheme(theme: unknown): boolean {
+  return getUiThemeMeta(normalizeUiTheme(theme)).isLight;
+}
+
 function syncUiTheme(): void {
-  if (!state.settings.uiTheme) {
-    const saved = readUiPref('cozy_golf_ui_theme');
-    state.settings.uiTheme = saved === 'light' ? 'light' : 'dark';
-  }
+  const theme = state.settings.uiTheme
+    ? normalizeUiTheme(state.settings.uiTheme)
+    : normalizeUiTheme(readUiPref('cozy_golf_ui_theme'));
+  state.settings.uiTheme = theme;
   if (typeof state.settings.dockPinned !== 'boolean') {
     const savedPin = readUiPref('cozy_golf_dock_pinned');
     state.settings.dockPinned = savedPin === '1';
   }
-  appEl.setAttribute('data-theme', state.settings.uiTheme === 'light' ? 'light' : 'dark');
+  appEl.setAttribute('data-theme', theme);
+}
+
+function applyUiTheme(next: UiTheme, rerenderSettings = false): void {
+  const meta = getUiThemeMeta(next);
+  state.settings.uiTheme = meta.id;
+  writeUiPref('cozy_golf_ui_theme', meta.id);
+  syncUiTheme();
+  audioEngine.playSfx(meta.isLight ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
+  renderHud();
+  if (rerenderSettings && modal === 'settings') renderModal();
+  showToast(`${meta.label} theme enabled.`);
+}
+
+function cycleUiTheme(rerenderSettings = false): void {
+  const cur = normalizeUiTheme(state.settings.uiTheme);
+  const idx = UI_THEME_LIST.findIndex((t) => t.id === cur);
+  const next = UI_THEME_LIST[(idx + 1) % UI_THEME_LIST.length].id;
+  applyUiTheme(next, rerenderSettings);
 }
 
 function isTutorialDonePref(): boolean {
@@ -833,12 +874,7 @@ window.addEventListener('keydown', (e) => {
       else document.documentElement.requestFullscreen?.().catch(() => {});
       return;
     } else if (lk === 'l') {
-      state.settings.uiTheme = state.settings.uiTheme === 'light' ? 'dark' : 'light';
-      writeUiPref('cozy_golf_ui_theme', state.settings.uiTheme);
-      syncUiTheme();
-      audioEngine.playSfx(state.settings.uiTheme === 'light' ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
-      renderHud();
-      showToast(state.settings.uiTheme === 'light' ? 'Light Blue theme enabled.' : 'Dark Emerald theme enabled.');
+      cycleUiTheme(false);
       return;
     } else if (e.key === '?' || e.key === '/') {
       e.preventDefault();
@@ -1115,9 +1151,30 @@ canvas.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   if (rightDragMoved) {
     rightDragMoved = false;
+    lastRightClickMs = 0;
     return;
   }
   if (modal !== 'none' || state.playMode.active) return;
+
+  const now = performance.now();
+  const isDoubleRight =
+    now - lastRightClickMs <= 380 && Math.hypot(e.clientX - lastRightClickX, e.clientY - lastRightClickY) <= 28;
+  if (isDoubleRight) {
+    lastRightClickMs = 0;
+    const hadPending = Boolean(state.pendingTee || state.movingBuildingId || state.assigningStaffZoneId);
+    const wasTool = state.selectedTool !== 'select';
+    cancelPlacementModes();
+    state.selectedTool = 'select';
+    canvas.style.cursor = 'grab';
+    audioEngine.playSfx('ui_cancel', state.settings);
+    if (wasTool || hadPending) showToast('Select mode active.');
+    renderHud();
+    return;
+  }
+  lastRightClickMs = now;
+  lastRightClickX = e.clientX;
+  lastRightClickY = e.clientY;
+
   if (state.pendingTee || state.movingBuildingId || state.assigningStaffZoneId) {
     cancelPlacementModes();
     audioEngine.playSfx('ui_cancel', state.settings);
@@ -1777,7 +1834,7 @@ function renderHud(): void {
         <button class="btn sq-btn" data-action="load-local" title="Load Saved Resort">${SVG_ICONS.folder}</button>
         <button class="btn sq-btn ${state.settings.muted ? 'btn-danger' : ''}" data-action="toggle-mute" title="${state.settings.muted ? 'Unmute Audio' : 'Mute Audio'}">${state.settings.muted ? SVG_ICONS.speakerOff : SVG_ICONS.speaker}</button>
         <button class="btn sq-btn" data-action="rotate-map" title="Rotate Map 90° (M)">${SVG_ICONS.rotateMap}<span class="sq-badge">${(state.settings.mapRotation || 0) * 90}°</span></button>
-        <button class="btn sq-btn ${state.settings.uiTheme === 'light' ? 'btn-gold' : ''}" data-action="toggle-ui-theme" title="Switch UI Theme (${state.settings.uiTheme === 'light' ? 'Light Blue' : 'Dark Emerald'})">${state.settings.uiTheme === 'light' ? SVG_ICONS.moon : SVG_ICONS.sun}</button>
+        <button class="btn sq-btn ${isLightUiTheme(state.settings.uiTheme) ? 'btn-gold' : ''}" data-action="toggle-ui-theme" title="Cycle UI Theme (${escapeHtml(getUiThemeMeta(normalizeUiTheme(state.settings.uiTheme)).label)} • L)">${isLightUiTheme(state.settings.uiTheme) ? SVG_ICONS.moon : SVG_ICONS.sun}</button>
         <button class="btn sq-btn" data-action="title-screen" title="Title Screen — New or Blank Resort">${SVG_ICONS.home}</button>
         <button class="btn sq-btn ${tutorialActive ? 'btn-gold' : ''}" data-action="start-tutorial" title="Interactive Tutorial">${SVG_ICONS.tutorial}</button>
         <button class="btn sq-btn" data-action="open-modal" data-val="settings" title="Settings & Save/Load">${SVG_ICONS.settings}</button>
@@ -2819,9 +2876,17 @@ function renderModal(): void {
           <div class="settings-section">
             <div class="settings-section-title">Visual Overlays &amp; Biome</div>
             <div class="setting-row">
+              <span>UI Theme (L)</span>
+              <div class="seg-group">
+                ${UI_THEME_LIST.map(
+                  (t) =>
+                    `<button class="seg-btn ${normalizeUiTheme(s.uiTheme) === t.id ? 'active' : ''}" data-action="set-ui-theme" data-val="${t.id}"><span class="biome-swatch" style="background:${t.swatch}"></span>${t.short}</button>`
+                ).join('')}
+              </div>
+            </div>
+            <div class="setting-row">
               <span>Display Options</span>
               <div class="controls-strip">
-                <button class="btn ${s.uiTheme === 'light' ? 'btn-gold' : ''}" data-action="toggle-ui-theme">${s.uiTheme === 'light' ? `${SVG_ICONS.sun} Theme: Light Blue` : `${SVG_ICONS.moon} Theme: Dark`}</button>
                 <button class="btn" data-action="start-tutorial">${SVG_ICONS.tutorial} Interactive Tutorial</button>
                 <button class="btn ${s.muted ? 'btn-danger' : ''}" data-action="toggle-mute">${s.muted ? `${SVG_ICONS.speakerOff} Muted` : `${SVG_ICONS.speaker} Sound On`}</button>
                 <button class="btn ${s.showGrid ? 'btn-gold' : ''}" data-action="toggle-grid">Grid: ${s.showGrid ? 'ON' : 'OFF'}</button>
@@ -2867,6 +2932,7 @@ function renderModal(): void {
               <div><kbd>Tab</kbd> Sub-Category</div>
               <div><kbd>X / Del</kbd> Bulldoze / Sell</div>
               <div><kbd>V / Q</kbd> Select Tool</div>
+              <div><kbd>2× R-Click</kbd> Select Mode</div>
               <div><kbd>R / T</kbd> Rotate / Style</div>
               <div><kbd>[ / ]</kbd> Brush Size</div>
               <div><kbd>U / N</kbd> Upgrade / Move</div>
@@ -4095,13 +4161,10 @@ document.addEventListener('click', (e) => {
       renderHud();
       break;
     case 'toggle-ui-theme':
-      state.settings.uiTheme = state.settings.uiTheme === 'light' ? 'dark' : 'light';
-      writeUiPref('cozy_golf_ui_theme', state.settings.uiTheme);
-      syncUiTheme();
-      audioEngine.playSfx(state.settings.uiTheme === 'light' ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
-      renderHud();
-      if (modal === 'settings') renderModal();
-      showToast(state.settings.uiTheme === 'light' ? 'Light Blue theme enabled.' : 'Dark Emerald theme enabled.');
+      cycleUiTheme(true);
+      break;
+    case 'set-ui-theme':
+      applyUiTheme(normalizeUiTheme(val), true);
       break;
     case 'toggle-dock-pin':
       handleToggleDockPin();

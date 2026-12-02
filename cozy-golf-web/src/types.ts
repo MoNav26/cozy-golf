@@ -443,6 +443,8 @@ export interface EconomyState {
   unlockedParcels: { north: boolean; south: boolean; east: boolean; west: boolean };
 }
 
+export type UiTheme = 'dark' | 'dark_blue' | 'light' | 'light_green';
+
 export interface SettingsState {
   assetMode: AssetMode;
   visualModeOverride: AssetMode | 'auto';
@@ -458,7 +460,7 @@ export interface SettingsState {
   simSpeed: 0 | 1 | 2 | 3;
   lastSimSpeed: 1 | 2 | 3;
   mapRotation: 0 | 1 | 2 | 3;
-  uiTheme?: 'dark' | 'light';
+  uiTheme?: UiTheme;
   dockPinned?: boolean;
 }
 

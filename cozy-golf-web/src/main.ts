@@ -77,6 +77,7 @@ import type {
   ToolId,
 } from './types';
 import { liePreviewSvg, SVG_ICONS, windCompassSvg } from './ui/icons';
+import { renderTutorialOverlay, TUTORIAL_STEPS, type TutorialStepId } from './ui/tutorial';
 
 type ModalId = 'none' | 'welcome' | 'settings' | 'resort' | 'tournaments' | 'skills' | 'save' | 'load';
 
@@ -122,6 +123,15 @@ const collapsedResortGroups = new Set<string>();
 let dockCollapsed = false;
 let dockFocused = false;
 let staffDockFilter: 'all' | StaffRole = 'all';
+let tutorialActive = false;
+let tutorialMinimized = false;
+let tutorialStepIdx = 0;
+const tutorialCompletedSteps = new Set<TutorialStepId>();
+let tutorialAutoAdvTimer: number | null = null;
+let tutorialStartCam = { x: 0, y: 0, zoom: 1, rot: 0 };
+let tutorialStartHoles = 0;
+let tutorialStartBuildings = 0;
+let tutorialStartStaff = 0;
 const selectedSubcat: Record<ToolCategory, string> = {
   terrain: 'all',
   holes: 'all',
@@ -185,6 +195,130 @@ function syncUiTheme(): void {
     state.settings.dockPinned = savedPin === '1';
   }
   appEl.setAttribute('data-theme', state.settings.uiTheme === 'light' ? 'light' : 'dark');
+}
+
+function isTutorialDonePref(): boolean {
+  return readUiPref('cozy_golf_tutorial_done') === '1';
+}
+
+function clearTutorialAutoAdvTimer(): void {
+  if (tutorialAutoAdvTimer !== null) {
+    window.clearTimeout(tutorialAutoAdvTimer);
+    tutorialAutoAdvTimer = null;
+  }
+}
+
+function syncTutorialHighlight(): void {
+  hudRoot.querySelectorAll('.tutorial-highlight').forEach((el) => el.classList.remove('tutorial-highlight'));
+  if (!tutorialActive || tutorialMinimized || modal !== 'none') return;
+  const step = TUTORIAL_STEPS[tutorialStepIdx];
+  if (!step?.highlightSelector) return;
+  const target = hudRoot.querySelector(step.highlightSelector);
+  if (target) target.classList.add('tutorial-highlight');
+}
+
+function startTutorial(): void {
+  clearTutorialAutoAdvTimer();
+  if (state.playMode.active) {
+    exitPlayMode(state);
+    centerCameraOnGrid(state.mapWidth / 2, state.mapHeight / 2);
+  }
+  modal = 'none';
+  mobileDrawerOpen = false;
+  state.uiFanOpen = false;
+  cancelPlacementModes(true);
+  tutorialActive = true;
+  tutorialMinimized = false;
+  tutorialStepIdx = 0;
+  tutorialCompletedSteps.clear();
+  tutorialStartCam = {
+    x: cam.x,
+    y: cam.y,
+    zoom: cam.zoom,
+    rot: state.settings.mapRotation || 0,
+  };
+  tutorialStartHoles = state.holes.length;
+  tutorialStartBuildings = state.buildings.length;
+  tutorialStartStaff = state.staff.length;
+  audioEngine.playSfx('ui_modal_open', state.settings);
+  syncAudioMood();
+  renderModal();
+  renderHud();
+  showToast('Interactive Tutorial started! Complete goals or click Next anytime.');
+}
+
+function closeTutorial(completed = false): void {
+  clearTutorialAutoAdvTimer();
+  tutorialActive = false;
+  tutorialMinimized = false;
+  hudRoot.querySelectorAll('.tutorial-highlight').forEach((el) => el.classList.remove('tutorial-highlight'));
+  writeUiPref('cozy_golf_tutorial_done', '1');
+  if (completed) audioEngine.playSfx('ui_toggle_on', state.settings);
+  else audioEngine.playSfx('ui_cancel', state.settings);
+  renderHud();
+  if (completed) {
+    showToast('Tutorial complete! Replay anytime from the ? button or Settings.');
+  }
+}
+
+function markTutorialStepDone(id: TutorialStepId): void {
+  if (!tutorialActive || tutorialCompletedSteps.has(id)) return;
+  tutorialCompletedSteps.add(id);
+  const current = TUTORIAL_STEPS[tutorialStepIdx];
+  if (current && current.id === id && id !== 'finish') {
+    audioEngine.playSfx('ui_toggle_on', state.settings, { volumeScale: 0.7 });
+    renderHud();
+    clearTutorialAutoAdvTimer();
+    const expectedIdx = tutorialStepIdx;
+    tutorialAutoAdvTimer = window.setTimeout(() => {
+      tutorialAutoAdvTimer = null;
+      if (tutorialActive && tutorialStepIdx === expectedIdx && tutorialStepIdx < TUTORIAL_STEPS.length - 1) {
+        tutorialStepIdx++;
+        renderHud();
+      }
+    }, 1600);
+  } else {
+    renderHud();
+  }
+}
+
+function noteTutorialBuilderChange(tool: ToolId): void {
+  if (!tutorialActive) return;
+  if (tool.startsWith('terrain_') || tool.startsWith('sculpt_')) {
+    markTutorialStepDone('terrain');
+  } else if (tool.startsWith('prop_') || tool.startsWith('bldg_')) {
+    markTutorialStepDone('buildings');
+  } else if (tool === 'hole_tee' || tool.startsWith('hole_')) {
+    if (state.holes.length > tutorialStartHoles) {
+      markTutorialStepDone('hole');
+    }
+  }
+}
+
+function checkTutorialObjectives(): void {
+  if (!tutorialActive) return;
+  if (
+    Math.hypot(cam.x - tutorialStartCam.x, cam.y - tutorialStartCam.y) > 28 ||
+    Math.abs(cam.zoom - tutorialStartCam.zoom) > 0.08 ||
+    (state.settings.mapRotation || 0) !== tutorialStartCam.rot
+  ) {
+    markTutorialStepDone('camera');
+  }
+  if (isDockOpen() || Boolean(state.settings.dockPinned)) {
+    markTutorialStepDone('dock');
+  }
+  if (state.holes.length > tutorialStartHoles) {
+    markTutorialStepDone('hole');
+  }
+  if (state.buildings.length > tutorialStartBuildings) {
+    markTutorialStepDone('buildings');
+  }
+  if (state.staff.length > tutorialStartStaff) {
+    markTutorialStepDone('staff');
+  }
+  if (state.playMode.active) {
+    markTutorialStepDone('play');
+  }
 }
 
 function isDockOpen(): boolean {
@@ -502,6 +636,9 @@ function handleRedoAction(): void {
 }
 
 function resetUiPanelStates(): void {
+  clearTutorialAutoAdvTimer();
+  tutorialActive = false;
+  tutorialMinimized = false;
   hoverToolId = null;
   mobileDrawerOpen = false;
   dockFocused = false;
@@ -576,6 +713,10 @@ window.addEventListener('keydown', (e) => {
     } else if (mobileDrawerOpen) {
       mobileDrawerOpen = false;
       audioEngine.playSfx('ui_toggle_off', state.settings);
+      renderHud();
+    } else if (tutorialActive && !tutorialMinimized) {
+      tutorialMinimized = true;
+      audioEngine.playSfx('ui_tick', state.settings);
       renderHud();
     } else {
       state.selectedTool = 'select';
@@ -1153,6 +1294,7 @@ canvas.addEventListener('pointerdown', (e) => {
           if (res.message) showToast(res.message);
           if (res.changed) {
             dragModified = true;
+            noteTutorialBuilderChange(state.selectedTool);
             updateHudTick();
           }
         }
@@ -1181,6 +1323,7 @@ canvas.addEventListener('pointerdown', (e) => {
   const res = applyBuilderTool(state, pick.tileX, pick.tileY);
   if (res.message) showToast(res.message);
   if (res.changed) {
+    noteTutorialBuilderChange(state.selectedTool);
     if (isDraggableTool(state.selectedTool)) {
       dragModified = true;
       updateHudTick();
@@ -1261,6 +1404,7 @@ canvas.addEventListener('pointermove', (e) => {
       lastPaintedKey = key;
       if (applyBuilderTool(state, hoverTile.x, hoverTile.y).changed) {
         dragModified = true;
+        noteTutorialBuilderChange(state.selectedTool);
         updateHudTick();
       }
     }
@@ -1298,6 +1442,7 @@ function handlePointerFinish(e: PointerEvent): void {
         const res = applyBuilderTool(state, pick.tileX, pick.tileY);
         if (res.message) showToast(res.message);
         if (res.changed) {
+          noteTutorialBuilderChange(state.selectedTool);
           updateHudTick();
           renderHud();
         }
@@ -1328,6 +1473,7 @@ function handlePointerFinish(e: PointerEvent): void {
         const res = applyBuilderTool(state, pick.tileX, pick.tileY);
         if (res.message) showToast(res.message);
         if (res.changed) {
+          noteTutorialBuilderChange(state.selectedTool);
           updateHudTick();
           renderHud();
         }
@@ -1508,6 +1654,7 @@ function renderFanMenu(): string {
       <button class="fan-fab" data-action="toggle-fan" title="Quick actions" aria-label="Quick actions">${SVG_ICONS.menu}</button>
       <div class="fan-items">
         <button class="fan-item" data-action="toggle-mute" title="${state.settings.muted ? 'Unmute Audio' : 'Mute Audio'}">${state.settings.muted ? SVG_ICONS.speakerOff : SVG_ICONS.speaker}<span>${state.settings.muted ? 'Unmute' : 'Mute'}</span></button>
+        <button class="fan-item" data-action="start-tutorial" title="Interactive Tutorial">${SVG_ICONS.tutorial}<span>Tutorial</span></button>
         <button class="fan-item" data-action="open-modal" data-val="settings" title="Settings">${SVG_ICONS.settings}<span>Settings</span></button>
         <button class="fan-item" data-action="title-screen" title="Title Screen">${SVG_ICONS.home}<span>Title</span></button>
       </div>
@@ -1517,6 +1664,7 @@ function renderFanMenu(): string {
     <button class="fan-fab" data-action="toggle-fan" title="Quick actions" aria-label="Quick actions">${SVG_ICONS.menu}</button>
     <div class="fan-items">
       <button class="fan-item" data-action="toggle-mute" title="${state.settings.muted ? 'Unmute Audio' : 'Mute Audio'}">${state.settings.muted ? SVG_ICONS.speakerOff : SVG_ICONS.speaker}<span>${state.settings.muted ? 'Unmute' : 'Mute'}</span></button>
+      <button class="fan-item" data-action="start-tutorial" title="Interactive Tutorial">${SVG_ICONS.tutorial}<span>Tutorial</span></button>
       <button class="fan-item" data-action="title-screen" title="Title Screen">${SVG_ICONS.home}<span>Title</span></button>
       <button class="fan-item" data-action="save-local" title="Save">${SVG_ICONS.save}<span>Save</span></button>
       <button class="fan-item" data-action="load-local" title="Load">${SVG_ICONS.folder}<span>Load</span></button>
@@ -1609,10 +1757,25 @@ function renderHud(): void {
         <button class="btn sq-btn" data-action="rotate-map" title="Rotate Map 90° (M)">${SVG_ICONS.rotateMap}<span class="sq-badge">${(state.settings.mapRotation || 0) * 90}°</span></button>
         <button class="btn sq-btn ${state.settings.uiTheme === 'light' ? 'btn-gold' : ''}" data-action="toggle-ui-theme" title="Switch UI Theme (${state.settings.uiTheme === 'light' ? 'Light Blue' : 'Dark Emerald'})">${state.settings.uiTheme === 'light' ? SVG_ICONS.moon : SVG_ICONS.sun}</button>
         <button class="btn sq-btn" data-action="title-screen" title="Title Screen — New or Blank Resort">${SVG_ICONS.home}</button>
+        <button class="btn sq-btn ${tutorialActive ? 'btn-gold' : ''}" data-action="start-tutorial" title="Interactive Tutorial">${SVG_ICONS.tutorial}</button>
         <button class="btn sq-btn" data-action="open-modal" data-val="settings" title="Settings & Save/Load">${SVG_ICONS.settings}</button>
       </div>
     </div>
-    ${renderMoveBanner()}${renderFanMenu()}${renderSelectionCard()}
+    ${renderMoveBanner()}${renderFanMenu()}${renderSelectionCard()}${
+      modal === 'none'
+        ? renderTutorialOverlay({
+            active: tutorialActive,
+            minimized: tutorialMinimized,
+            stepIndex: tutorialStepIdx,
+            completedSteps: tutorialCompletedSteps,
+            isMobile: isCoarseDevice() || window.innerWidth <= 760,
+            inPlayMode: state.playMode.active,
+            iconHtml: SVG_ICONS.tutorial,
+            closeIconHtml: SVG_ICONS.close,
+            escapeHtml,
+          })
+        : ''
+    }
   `;
 
   let holeBug = '';
@@ -1985,6 +2148,7 @@ function renderHud(): void {
 
   updateHudTick();
   syncDockOpenDom();
+  syncTutorialHighlight();
   syncTopBarMetrics();
   requestAnimationFrame(() => syncTopBarMetrics());
   const dockShell = hudRoot.querySelector('.bottom-dock-shell') as HTMLElement | null;
@@ -2233,6 +2397,7 @@ function updateHudTick(): void {
   }
   setText('staff-count-inline', String(state.staff.length));
   audioEngine.updateAmbience(state.theme, state.windSpeed, state.economy.timeOfDay, state.settings);
+  checkTutorialObjectives();
 
   if (state.playMode.active) {
     const pm = state.playMode;
@@ -2566,7 +2731,10 @@ function renderModal(): void {
               <span>Start from untouched countryside &amp; sculpt from scratch.</span>
             </button>
           </div>
-          ${hasAnySave() ? `<div style="display:flex;justify-content:center;margin-top:4px"><button class="btn" style="padding:8px 18px" data-action="load-local">${SVG_ICONS.folder} Resume Saved Resort</button></div>` : ''}
+          <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:6px">
+            <button class="btn btn-primary" style="padding:8px 16px" data-action="start-tutorial">${SVG_ICONS.tutorial} Interactive Tutorial${isTutorialDonePref() ? ' (Replay)' : ' (Start Here)'}</button>
+            ${hasAnySave() ? `<button class="btn" style="padding:8px 16px" data-action="load-local">${SVG_ICONS.folder} Resume Saved Resort</button>` : ''}
+          </div>
           <div class="welcome-shortcuts">${shortcutsHtml}</div>
         </div>
       </div>
@@ -2628,6 +2796,7 @@ function renderModal(): void {
               <span>Display Options</span>
               <div class="controls-strip">
                 <button class="btn ${s.uiTheme === 'light' ? 'btn-gold' : ''}" data-action="toggle-ui-theme">${s.uiTheme === 'light' ? `${SVG_ICONS.sun} Theme: Light Blue` : `${SVG_ICONS.moon} Theme: Dark`}</button>
+                <button class="btn" data-action="start-tutorial">${SVG_ICONS.tutorial} Interactive Tutorial</button>
                 <button class="btn ${s.muted ? 'btn-danger' : ''}" data-action="toggle-mute">${s.muted ? `${SVG_ICONS.speakerOff} Muted` : `${SVG_ICONS.speaker} Sound On`}</button>
                 <button class="btn ${s.showGrid ? 'btn-gold' : ''}" data-action="toggle-grid">Grid: ${s.showGrid ? 'ON' : 'OFF'}</button>
                 <button class="btn ${s.showHoleLines ? 'btn-gold' : ''}" data-action="toggle-lines">Hole Arcs: ${s.showHoleLines ? 'ON' : 'OFF'}</button>
@@ -3914,6 +4083,49 @@ document.addEventListener('click', (e) => {
     case 'toggle-dock-collapse':
       handleToggleDockCollapse();
       break;
+    case 'start-tutorial':
+      startTutorial();
+      break;
+    case 'tutorial-next':
+      clearTutorialAutoAdvTimer();
+      if (tutorialStepIdx < TUTORIAL_STEPS.length - 1) {
+        tutorialStepIdx++;
+        audioEngine.playSfx('ui_click', state.settings);
+        renderHud();
+      } else {
+        closeTutorial(true);
+      }
+      break;
+    case 'tutorial-prev':
+      clearTutorialAutoAdvTimer();
+      if (tutorialStepIdx > 0) {
+        tutorialStepIdx--;
+        audioEngine.playSfx('ui_click', state.settings);
+        renderHud();
+      }
+      break;
+    case 'tutorial-minimize':
+      clearTutorialAutoAdvTimer();
+      tutorialMinimized = !tutorialMinimized;
+      audioEngine.playSfx('ui_tick', state.settings);
+      renderHud();
+      break;
+    case 'tutorial-close':
+      closeTutorial(false);
+      break;
+    case 'tutorial-focus-tool': {
+      clearTutorialAutoAdvTimer();
+      const [catStr, toolStr] = val.split(':');
+      const cat = (catStr as ToolCategory) || 'terrain';
+      state.selectedCategory = cat;
+      if (toolStr) state.selectedTool = toolStr as ToolId;
+      selectedSubcat[cat] = 'all';
+      dockCollapsed = false;
+      dockFocused = true;
+      audioEngine.playSfx('ui_click', state.settings);
+      renderHud();
+      break;
+    }
     case 'cancel-staff-zone':
       state.assigningStaffZoneId = null;
       audioEngine.playSfx('ui_cancel', state.settings);

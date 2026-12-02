@@ -2126,7 +2126,7 @@ html,body,#app {
   display:none
 }
 @media(max-width:760px) {
-  .top-bar .controls-strip>[data-action=save-local],.top-bar .controls-strip>[data-action=load-local],.top-bar .controls-strip>[data-action=toggle-mute],.top-bar .controls-strip>[data-action=title-screen],.top-bar .controls-strip>[data-action=open-modal][data-val=settings] {
+  .top-bar .controls-strip>[data-action=save-local],.top-bar .controls-strip>[data-action=load-local],.top-bar .controls-strip>[data-action=toggle-mute],.top-bar .controls-strip>[data-action=title-screen],.top-bar .controls-strip>[data-action=start-tutorial],.top-bar .controls-strip>[data-action=open-modal][data-val=settings] {
     display:none
   }
   .fan-menu {
@@ -3598,4 +3598,225 @@ input[type=range]::-moz-range-thumb {
   #app[data-dock-open="1"] .fan-menu {
     bottom:calc(146px + env(safe-area-inset-bottom,0px));
   }
+}
+
+/* === Interactive Tutorial Card, Pill & Spotlight === */
+.tutorial-card {
+  position:fixed;
+  top:var(--top-bar-bottom,64px);
+  left:calc(12px + env(safe-area-inset-left,0px));
+  width:min(330px,calc(100vw - 24px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)));
+  z-index:56;
+  background:linear-gradient(180deg,var(--bg-panel-top),var(--bg-panel));
+  border:1.5px solid rgba(242,209,107,.55);
+  border-radius:13px;
+  padding:11px 13px;
+  box-shadow:0 16px 38px rgba(0,0,0,.52),inset 0 1px 0 rgba(255,255,255,.08);
+  backdrop-filter:blur(16px);
+  -webkit-backdrop-filter:blur(16px);
+  color:var(--text-main);
+  animation:modalPopIn .2s var(--ease-out);
+}
+.tutorial-card.in-play {
+  top:calc(var(--top-bar-bottom,64px) + 56px);
+}
+.tutorial-pill {
+  position:fixed;
+  top:var(--top-bar-bottom,64px);
+  left:calc(12px + env(safe-area-inset-left,0px));
+  z-index:56;
+  padding:6px 12px;
+  border-radius:999px;
+  border:1.5px solid var(--accent-gold);
+  background:linear-gradient(180deg,var(--bg-panel-top),var(--bg-panel));
+  color:var(--text-main);
+  box-shadow:var(--shadow-float);
+  font-size:11.5px;
+  font-weight:800;
+}
+.tutorial-pill-pct {
+  padding:1px 6px;
+  border-radius:999px;
+  background:rgba(242,209,107,.2);
+  color:var(--accent-gold);
+  font-size:10px;
+  font-weight:900;
+}
+.tutorial-head {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin-bottom:6px;
+}
+.tutorial-step-badge {
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  font-size:10.5px;
+  font-weight:800;
+  color:var(--accent-gold);
+  white-space:nowrap;
+}
+.tutorial-step-badge .ui-icon {
+  width:14px;
+  height:14px;
+}
+.tutorial-progress {
+  flex:1;
+  height:5px;
+  border-radius:999px;
+  background:rgba(255,255,255,.12);
+  overflow:hidden;
+}
+.tutorial-progress-fill {
+  height:100%;
+  border-radius:999px;
+  background:linear-gradient(90deg,#46dc7e,#f2d16b);
+  transition:width .25s var(--ease-out);
+}
+.tutorial-win-btns {
+  display:flex;
+  align-items:center;
+  gap:4px;
+}
+.tutorial-title {
+  margin:0 0 4px;
+  font-size:14.5px;
+  font-weight:800;
+  color:var(--text-main);
+  letter-spacing:-.1px;
+}
+.tutorial-body {
+  margin:0 0 7px;
+  font-size:11.5px;
+  line-height:1.45;
+  color:var(--text-muted);
+}
+.tutorial-tip {
+  font-size:11px;
+  line-height:1.4;
+  padding:6px 8px;
+  border-radius:8px;
+  background:rgba(0,0,0,.28);
+  border:1px solid rgba(255,255,255,.08);
+  color:var(--text-main);
+  margin-bottom:7px;
+}
+.tutorial-goal {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  font-size:11px;
+  font-weight:700;
+  padding:5px 8px;
+  border-radius:8px;
+  background:rgba(242,209,107,.1);
+  border:1px solid rgba(242,209,107,.28);
+  color:var(--accent-gold);
+  margin-bottom:8px;
+}
+.tutorial-goal.done {
+  background:rgba(70,220,126,.16);
+  border-color:rgba(70,220,126,.48);
+  color:#8effb4;
+}
+.tutorial-goal-dot {
+  font-size:12px;
+  line-height:1;
+}
+.tutorial-quick-row {
+  display:flex;
+  align-items:center;
+  margin-bottom:8px;
+}
+.tutorial-foot {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding-top:6px;
+  border-top:1px solid var(--border-subtle);
+}
+.tutorial-nav-btns {
+  display:flex;
+  align-items:center;
+  gap:5px;
+}
+@keyframes tutorialPulse {
+  0%, 100% {
+    box-shadow:0 0 0 2px rgba(242,209,107,.75), 0 0 18px rgba(242,209,107,.35);
+  }
+  50% {
+    box-shadow:0 0 0 3px rgba(242,209,107,.98), 0 0 26px rgba(242,209,107,.6);
+  }
+}
+.tutorial-highlight {
+  position:relative;
+  z-index:55;
+  animation:tutorialPulse 1.5s ease-in-out infinite;
+}
+@media(max-width:760px) {
+  .tutorial-card {
+    left:calc(8px + env(safe-area-inset-left,0px));
+    right:calc(8px + env(safe-area-inset-right,0px));
+    width:auto;
+    max-width:420px;
+    margin:0 auto;
+    padding:9px 11px;
+  }
+  .tutorial-card.in-play {
+    top:calc(var(--top-bar-bottom,92px) + 52px);
+  }
+  .tutorial-pill {
+    left:calc(8px + env(safe-area-inset-left,0px));
+    padding:5px 10px;
+    font-size:11px;
+  }
+}
+@keyframes tutorialPulseLight {
+  0%, 100% {
+    box-shadow:0 0 0 2px rgba(31,110,201,.72), 0 0 18px rgba(43,124,211,.28);
+  }
+  50% {
+    box-shadow:0 0 0 3px rgba(31,110,201,.96), 0 0 24px rgba(43,124,211,.48);
+  }
+}
+#app[data-theme="light"] .tutorial-card {
+  background:linear-gradient(180deg, rgba(244,250,255,.97), rgba(220,238,255,.97));
+  border-color:#2b7cd3;
+  box-shadow:0 14px 34px rgba(42,102,172,.22), inset 0 1px 0 rgba(255,255,255,.96);
+  color:#133154;
+}
+#app[data-theme="light"] .tutorial-pill {
+  background:linear-gradient(180deg, #f4faff, #d6ecff);
+  border-color:#2b7cd3;
+  color:#133154;
+}
+#app[data-theme="light"] .tutorial-pill-pct {
+  background:rgba(190,224,255,.72);
+  color:#0f4c99;
+}
+#app[data-theme="light"] .tutorial-progress {
+  background:rgba(66,134,210,.2);
+}
+#app[data-theme="light"] .tutorial-progress-fill {
+  background:linear-gradient(90deg, #5eb0ff, #1f6ec9);
+}
+#app[data-theme="light"] .tutorial-tip {
+  background:rgba(255,255,255,.82);
+  border-color:rgba(66,134,210,.22);
+  color:#133154;
+}
+#app[data-theme="light"] .tutorial-goal {
+  background:rgba(194,224,255,.46);
+  border-color:rgba(43,124,211,.34);
+  color:#0f4c99;
+}
+#app[data-theme="light"] .tutorial-goal.done {
+  background:rgba(21,128,74,.14);
+  border-color:rgba(21,128,74,.38);
+  color:#116b3d;
+}
+#app[data-theme="light"] .tutorial-highlight {
+  animation:tutorialPulseLight 1.5s ease-in-out infinite;
 }

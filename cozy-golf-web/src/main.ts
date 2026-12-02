@@ -346,6 +346,7 @@ function syncDockOpenDom(): void {
     pinBtn.classList.toggle('active', pinned);
     pinBtn.title = pinned ? 'Pinned open — tap to auto-hide (P)' : 'Auto-hide behind tab — tap to pin open (P)';
   }
+  syncBottomDockMetrics();
 }
 
 function handleToggleDockPin(): void {
@@ -423,6 +424,26 @@ function syncTopBarMetrics(): void {
   }
 }
 
+function syncBottomDockMetrics(): void {
+  if (state.playMode.active) {
+    const playDock = hudRoot.querySelector('.play-dock') as HTMLElement | null;
+    if (playDock) {
+      const rect = playDock.getBoundingClientRect();
+      const offset = rect.height > 0 ? Math.ceil(window.innerHeight - rect.top + 10) : 196;
+      appEl.style.setProperty('--bottom-dock-offset', `${offset}px`);
+    }
+    return;
+  }
+  const shell = hudRoot.querySelector('.bottom-dock-shell') as HTMLElement | null;
+  if (!shell) return;
+  const tab = shell.querySelector('.dock-tab-bar') as HTMLElement | null;
+  const dock = shell.querySelector('.bottom-dock') as HTMLElement | null;
+  const tabH = tab ? Math.ceil(tab.getBoundingClientRect().height) : 36;
+  const open = isDockOpen();
+  const dockH = open && dock ? Math.min(dock.scrollHeight || 168, Math.max(120, window.innerHeight - 58)) : 0;
+  appEl.style.setProperty('--bottom-dock-offset', `${tabH + dockH + 10}px`);
+}
+
 function resizeCanvas(): void {
   const dpr = Math.min(window.devicePixelRatio || 1, isCoarseDevice() ? 1.5 : 2);
   canvas.width = Math.floor(window.innerWidth * dpr);
@@ -430,6 +451,7 @@ function resizeCanvas(): void {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   needsModalBgRender = true;
   syncTopBarMetrics();
+  syncBottomDockMetrics();
 }
 window.addEventListener('resize', resizeCanvas);
 window.addEventListener('orientationchange', resizeCanvas);
@@ -2150,7 +2172,11 @@ function renderHud(): void {
   syncDockOpenDom();
   syncTutorialHighlight();
   syncTopBarMetrics();
-  requestAnimationFrame(() => syncTopBarMetrics());
+  syncBottomDockMetrics();
+  requestAnimationFrame(() => {
+    syncTopBarMetrics();
+    syncBottomDockMetrics();
+  });
   const dockShell = hudRoot.querySelector('.bottom-dock-shell') as HTMLElement | null;
   if (dockShell) {
     dockShell.addEventListener('pointerleave', (ev) => {

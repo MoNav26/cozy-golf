@@ -675,7 +675,7 @@ window.addEventListener('keydown', (e) => {
       syncUiTheme();
       audioEngine.playSfx(state.settings.uiTheme === 'light' ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
       renderHud();
-      showToast(state.settings.uiTheme === 'light' ? 'Light Ivory theme enabled.' : 'Dark Emerald theme enabled.');
+      showToast(state.settings.uiTheme === 'light' ? 'Light Blue theme enabled.' : 'Dark Emerald theme enabled.');
       return;
     } else if (e.key === '?' || e.key === '/') {
       e.preventDefault();
@@ -1607,7 +1607,7 @@ function renderHud(): void {
         <button class="btn sq-btn" data-action="load-local" title="Load Saved Resort">${SVG_ICONS.folder}</button>
         <button class="btn sq-btn ${state.settings.muted ? 'btn-danger' : ''}" data-action="toggle-mute" title="${state.settings.muted ? 'Unmute Audio' : 'Mute Audio'}">${state.settings.muted ? SVG_ICONS.speakerOff : SVG_ICONS.speaker}</button>
         <button class="btn sq-btn" data-action="rotate-map" title="Rotate Map 90° (M)">${SVG_ICONS.rotateMap}<span class="sq-badge">${(state.settings.mapRotation || 0) * 90}°</span></button>
-        <button class="btn sq-btn ${state.settings.uiTheme === 'light' ? 'btn-gold' : ''}" data-action="toggle-ui-theme" title="Switch UI Theme (${state.settings.uiTheme === 'light' ? 'Light Ivory' : 'Dark Emerald'})">${state.settings.uiTheme === 'light' ? SVG_ICONS.moon : SVG_ICONS.sun}</button>
+        <button class="btn sq-btn ${state.settings.uiTheme === 'light' ? 'btn-gold' : ''}" data-action="toggle-ui-theme" title="Switch UI Theme (${state.settings.uiTheme === 'light' ? 'Light Blue' : 'Dark Emerald'})">${state.settings.uiTheme === 'light' ? SVG_ICONS.moon : SVG_ICONS.sun}</button>
         <button class="btn sq-btn" data-action="title-screen" title="Title Screen — New or Blank Resort">${SVG_ICONS.home}</button>
         <button class="btn sq-btn" data-action="open-modal" data-val="settings" title="Settings & Save/Load">${SVG_ICONS.settings}</button>
       </div>
@@ -2627,7 +2627,7 @@ function renderModal(): void {
             <div class="setting-row">
               <span>Display Options</span>
               <div class="controls-strip">
-                <button class="btn ${s.uiTheme === 'light' ? 'btn-gold' : ''}" data-action="toggle-ui-theme">${s.uiTheme === 'light' ? `${SVG_ICONS.sun} Theme: Light` : `${SVG_ICONS.moon} Theme: Dark`}</button>
+                <button class="btn ${s.uiTheme === 'light' ? 'btn-gold' : ''}" data-action="toggle-ui-theme">${s.uiTheme === 'light' ? `${SVG_ICONS.sun} Theme: Light Blue` : `${SVG_ICONS.moon} Theme: Dark`}</button>
                 <button class="btn ${s.muted ? 'btn-danger' : ''}" data-action="toggle-mute">${s.muted ? `${SVG_ICONS.speakerOff} Muted` : `${SVG_ICONS.speaker} Sound On`}</button>
                 <button class="btn ${s.showGrid ? 'btn-gold' : ''}" data-action="toggle-grid">Grid: ${s.showGrid ? 'ON' : 'OFF'}</button>
                 <button class="btn ${s.showHoleLines ? 'btn-gold' : ''}" data-action="toggle-lines">Hole Arcs: ${s.showHoleLines ? 'ON' : 'OFF'}</button>
@@ -3906,7 +3906,7 @@ document.addEventListener('click', (e) => {
       audioEngine.playSfx(state.settings.uiTheme === 'light' ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
       renderHud();
       if (modal === 'settings') renderModal();
-      showToast(state.settings.uiTheme === 'light' ? 'Light Ivory theme enabled.' : 'Dark Emerald theme enabled.');
+      showToast(state.settings.uiTheme === 'light' ? 'Light Blue theme enabled.' : 'Dark Emerald theme enabled.');
       break;
     case 'toggle-dock-pin':
       handleToggleDockPin();

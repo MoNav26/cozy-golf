@@ -512,7 +512,7 @@ function stepBalls(state: GameState, dt: number): void {
         const lN = getTile(state, landTile.x, landTile.y - 1);
         const landSlopeX = landElevOrSelf(lW) - landElevOrSelf(lE);
         const landSlopeY = landElevOrSelf(lN) - landElevOrSelf(lS);
-        const kick = landTile.terrain === 'sand' ? 0.12 : 0.42;
+        const kick = landTile.terrain === 'sand' ? 0.12 : landTile.terrain === 'green' ? 0.30 : 0.42;
         b.vx = b.vx * damp + landSlopeX * kick;
         b.vy = b.vy * damp + landSlopeY * kick;
         b.vz = 0;
@@ -562,7 +562,7 @@ function stepBalls(state: GameState, dt: number): void {
       const tN = getTile(state, tile.x, tile.y - 1);
       const slopeStrength =
         tile.terrain === 'green'
-          ? 1.05
+          ? 0.78
           : tile.terrain === 'fairway' || tile.terrain === 'tee' || tile.terrain === 'path'
           ? 0.72
           : tile.terrain === 'sand'
@@ -614,7 +614,7 @@ function stepBalls(state: GameState, dt: number): void {
       }
 
       const slopeMag = Math.hypot(slopeX, slopeY);
-      const restSlopeCap = tile.terrain === 'green' ? 0.65 : 1.15;
+      const restSlopeCap = tile.terrain === 'green' ? 0.85 : 1.15;
       const curSpd = Math.hypot(b.vx, b.vy);
       if ((curSpd < 0.14 && (slopeMag < restSlopeCap || b.trail.length > 26 || (b.rollTime || 0) > 4.5)) || (b.rollTime || 0) > 6.5) {
         b.vx = 0;
@@ -1074,8 +1074,8 @@ function chooseIntelligentGolfShot(state: GameState, g: Golfer, hole: Hole): Tac
       const tW = getTile(state, mt.x - 1, mt.y);
       const tS = getTile(state, mt.x, mt.y + 1);
       const tN = getTile(state, mt.x, mt.y - 1);
-      const slopeX = ((tW?.elevation ?? mt.elevation) - (tE?.elevation ?? mt.elevation)) * 0.35;
-      const slopeY = ((tN?.elevation ?? mt.elevation) - (tS?.elevation ?? mt.elevation)) * 0.35;
+      const slopeX = ((tW?.elevation ?? mt.elevation) - (tE?.elevation ?? mt.elevation)) * 0.28;
+      const slopeY = ((tN?.elevation ?? mt.elevation) - (tS?.elevation ?? mt.elevation)) * 0.28;
       const breakRead = (0.3 + g.skill * 0.65) * Math.min(0.45, distPin * 0.16);
       aimX -= slopeX * breakRead;
       aimY -= slopeY * breakRead;

@@ -101,6 +101,7 @@ let lastRightClickMs = 0;
 let lastRightClickX = 0;
 let lastRightClickY = 0;
 let needsModalBgRender = true;
+let lastWelcomeBannerRender = 0;
 let panStartX = 0;
 let panStartY = 0;
 let panCamStartX = 0;
@@ -2786,205 +2787,53 @@ function renderSaveLoadModal(modeKind: 'save' | 'load'): string {
     </div>`;
 }
 
-function renderWelcomeBannerSvg(theme: UiTheme): string {
-  const palettes: Record<
-    UiTheme,
-    {
-      skyTop: string;
-      skyMid: string;
-      skyBot: string;
-      sunCore: string;
-      sunGlow: string;
-      cloud: string;
-      ridgeFar: string;
-      ridgeMid: string;
-      ground: string;
-      fairwayA: string;
-      fairwayB: string;
-      green: string;
-      greenRim: string;
-      bunker: string;
-      bunkerRim: string;
-      waterTop: string;
-      waterBot: string;
-      waterGlint: string;
-      clubWall: string;
-      clubRoof: string;
-      clubWin: string;
-      treeDark: string;
-      treeLight: string;
-      flag: string;
-      pole: string;
-    }
-  > = {
-    dark: {
-      skyTop: '#0d231b',
-      skyMid: '#1a4731',
-      skyBot: '#c79b52',
-      sunCore: '#fff0b8',
-      sunGlow: '#f2c166',
-      cloud: 'rgba(255,244,218,.14)',
-      ridgeFar: '#163928',
-      ridgeMid: '#1f4f34',
-      ground: '#163c27',
-      fairwayA: '#358e4c',
-      fairwayB: '#44a85c',
-      green: '#57c96d',
-      greenRim: '#2e7d42',
-      bunker: '#ebd6a0',
-      bunkerRim: '#c7aa6c',
-      waterTop: '#2f8fae',
-      waterBot: '#1c5e7a',
-      waterGlint: 'rgba(220,247,255,.35)',
-      clubWall: '#254e37',
-      clubRoof: '#153022',
-      clubWin: '#ffe08a',
-      treeDark: '#123320',
-      treeLight: '#28643f',
-      flag: '#f05a54',
-      pole: '#f4f8f4'
-    },
-    dark_blue: {
-      skyTop: '#091833',
-      skyMid: '#173b69',
-      skyBot: '#5ba2db',
-      sunCore: '#e6f4ff',
-      sunGlow: '#7ec4ff',
-      cloud: 'rgba(216,238,255,.16)',
-      ridgeFar: '#133154',
-      ridgeMid: '#1b486b',
-      ground: '#143852',
-      fairwayA: '#2c846f',
-      fairwayB: '#3a9d82',
-      green: '#4ec49a',
-      greenRim: '#256e5c',
-      bunker: '#dde5ee',
-      bunkerRim: '#9fb4ca',
-      waterTop: '#4aa9e8',
-      waterBot: '#2167a1',
-      waterGlint: 'rgba(224,244,255,.42)',
-      clubWall: '#214772',
-      clubRoof: '#122947',
-      clubWin: '#bfe4ff',
-      treeDark: '#112f48',
-      treeLight: '#245d6d',
-      flag: '#ff7f66',
-      pole: '#eef7ff'
-    },
-    light: {
-      skyTop: '#7ec1ff',
-      skyMid: '#bde2ff',
-      skyBot: '#eef8ff',
-      sunCore: '#fff9d6',
-      sunGlow: '#ffe08a',
-      cloud: 'rgba(255,255,255,.72)',
-      ridgeFar: '#8bc4db',
-      ridgeMid: '#6db99c',
-      ground: '#6ec485',
-      fairwayA: '#5bc872',
-      fairwayB: '#73da86',
-      green: '#82e692',
-      greenRim: '#4aa85f',
-      bunker: '#faefc8',
-      bunkerRim: '#dfca8f',
-      waterTop: '#6ec8f7',
-      waterBot: '#46a3db',
-      waterGlint: 'rgba(255,255,255,.68)',
-      clubWall: '#ffffff',
-      clubRoof: '#4d8bc9',
-      clubWin: '#9ed3ff',
-      treeDark: '#479c64',
-      treeLight: '#66bf7f',
-      flag: '#e8534a',
-      pole: '#ffffff'
-    },
-    light_green: {
-      skyTop: '#9be0b5',
-      skyMid: '#cef3db',
-      skyBot: '#f3fcf6',
-      sunCore: '#fff9d6',
-      sunGlow: '#ffe290',
-      cloud: 'rgba(255,255,255,.74)',
-      ridgeFar: '#8fd0a8',
-      ridgeMid: '#6ec28b',
-      ground: '#65bf7a',
-      fairwayA: '#55c46a',
-      fairwayB: '#6ed67f',
-      green: '#7fe38c',
-      greenRim: '#45a658',
-      bunker: '#faefc6',
-      bunkerRim: '#dcc68b',
-      waterTop: '#6bd1c9',
-      waterBot: '#43aaa3',
-      waterGlint: 'rgba(255,255,255,.68)',
-      clubWall: '#ffffff',
-      clubRoof: '#3d995c',
-      clubWin: '#a8ebbf',
-      treeDark: '#41965b',
-      treeLight: '#62ba78',
-      flag: '#e8534a',
-      pole: '#ffffff'
-    }
+function renderWelcomeBanner(now: number): void {
+  const bCanvas = document.getElementById('welcome-banner-canvas') as HTMLCanvasElement | null;
+  if (!bCanvas) return;
+  if (lastWelcomeBannerRender > 0 && now - lastWelcomeBannerRender < 33) return;
+  const rect = bCanvas.getBoundingClientRect();
+  const bw = Math.max(240, Math.round(rect.width || 680));
+  const bh = Math.max(140, Math.round(rect.height || 224));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const targetW = Math.round(bw * dpr);
+  const targetH = Math.round(bh * dpr);
+  if (bCanvas.width !== targetW || bCanvas.height !== targetH) {
+    bCanvas.width = targetW;
+    bCanvas.height = targetH;
+  }
+  const bCtx = bCanvas.getContext('2d');
+  if (!bCtx) return;
+
+  const club = state.buildings.find((b) => b.type === 'clubhouse') || state.buildings[0];
+  const hole0 = state.holes[0];
+  let ax = state.mapWidth / 2;
+  let ay = state.mapHeight / 2;
+  if (club && hole0) {
+    const hmx = (hole0.teeX + hole0.greenX) * 0.5;
+    const hmy = (hole0.teeY + hole0.greenY) * 0.5;
+    ax = club.x * 0.45 + hmx * 0.55;
+    ay = club.y * 0.45 + hmy * 0.55;
+  } else if (hole0) {
+    ax = (hole0.teeX + hole0.greenX) * 0.5;
+    ay = (hole0.teeY + hole0.greenY) * 0.5;
+  } else if (club) {
+    ax = club.x;
+    ay = club.y;
+  }
+
+  syncIsoView(state);
+  const [rx, ry] = rotateGridForView(ax, ay);
+  const t = now / 1000;
+  const baseX = (rx - ry) * 32;
+  const baseY = (rx + ry) * 16 - 20;
+  const welcomeCam: CameraState = {
+    x: baseX + Math.sin(t * 0.22) * 72,
+    y: baseY + Math.cos(t * 0.17) * 28,
+    zoom: Math.max(0.68, Math.min(0.95, bw / 740)),
   };
-  const p = palettes[theme];
-  return `<svg class="welcome-banner-svg" viewBox="0 0 680 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-    <defs>
-      <linearGradient id="wg-sky" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="${p.skyTop}"/>
-        <stop offset="56%" stop-color="${p.skyMid}"/>
-        <stop offset="100%" stop-color="${p.skyBot}"/>
-      </linearGradient>
-      <radialGradient id="wg-sun" cx="50%" cy="50%" r="50%">
-        <stop offset="0%" stop-color="${p.sunCore}" stop-opacity=".95"/>
-        <stop offset="45%" stop-color="${p.sunGlow}" stop-opacity=".42"/>
-        <stop offset="100%" stop-color="${p.sunGlow}" stop-opacity="0"/>
-      </radialGradient>
-      <linearGradient id="wg-pond" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="${p.waterTop}"/>
-        <stop offset="100%" stop-color="${p.waterBot}"/>
-      </linearGradient>
-    </defs>
-    <rect width="680" height="220" fill="url(#wg-sky)"/>
-    <circle cx="516" cy="76" r="88" fill="url(#wg-sun)"/>
-    <circle cx="516" cy="76" r="24" fill="${p.sunCore}" opacity=".92"/>
-    <g fill="${p.cloud}">
-      <path d="M126 52c0-7 7-13 16-13 4 0 8 1 11 4 4-6 12-10 21-10 13 0 23 8 24 19 8 1 14 6 14 12 0 7-7 12-16 12h-56c-8 0-14-5-14-12 0-5 4-10 10-12z"/>
-      <path d="M366 40c0-6 6-10 13-10 3 0 6 1 9 3 4-5 10-8 17-8 10 0 19 7 20 15 6 1 11 5 11 10 0 6-6 10-13 10h-46c-7 0-11-4-11-10z"/>
-    </g>
-    <path d="M0 126 Q110 88 232 114 T472 104 T680 122 L680 220 L0 220 Z" fill="${p.ridgeFar}"/>
-    <path d="M0 144 Q158 112 328 136 T680 126 L680 220 L0 220 Z" fill="${p.ridgeMid}"/>
-    <g transform="translate(68,94)">
-      <rect x="8" y="20" width="76" height="26" rx="2" fill="${p.clubWall}"/>
-      <polygon points="2,21 46,5 90,21" fill="${p.clubRoof}"/>
-      <rect x="38" y="2" width="16" height="10" rx="1.5" fill="${p.clubWall}"/>
-      <polygon points="35,3 46,-5 57,3" fill="${p.clubRoof}"/>
-      <rect x="45" y="-10" width="2" height="6" fill="${p.pole}"/>
-      <rect x="16" y="26" width="9" height="10" rx="1" fill="${p.clubWin}"/>
-      <rect x="30" y="26" width="9" height="10" rx="1" fill="${p.clubWin}"/>
-      <rect x="44" y="27" width="8" height="19" rx="1" fill="${p.clubRoof}" opacity=".68"/>
-      <rect x="57" y="26" width="9" height="10" rx="1" fill="${p.clubWin}"/>
-      <rect x="70" y="26" width="8" height="10" rx="1" fill="${p.clubWin}"/>
-    </g>
-    <path d="M0 162 Q190 134 390 152 T680 144 L680 220 L0 220 Z" fill="${p.ground}"/>
-    <path d="M124 220 C168 184 246 156 346 156 C432 156 486 172 560 220 Z" fill="${p.fairwayA}"/>
-    <path d="M174 220 C214 190 272 168 346 168 C406 168 456 182 508 220 Z" fill="${p.fairwayB}" opacity=".85"/>
-    <ellipse cx="136" cy="202" rx="88" ry="26" fill="url(#wg-pond)"/>
-    <path d="M92 198h42 M138 206h34 M110 212h26" stroke="${p.waterGlint}" stroke-width="2" stroke-linecap="round"/>
-    <ellipse cx="446" cy="188" rx="34" ry="12" fill="${p.bunker}" stroke="${p.bunkerRim}" stroke-width="1.5"/>
-    <ellipse cx="526" cy="176" rx="76" ry="24" fill="${p.green}" stroke="${p.greenRim}" stroke-width="2"/>
-    <ellipse cx="524" cy="175" rx="4.5" ry="2" fill="${p.greenRim}"/>
-    <line x1="524" y1="124" x2="524" y2="175" stroke="${p.pole}" stroke-width="2.4" stroke-linecap="round"/>
-    <polygon class="welcome-flag" points="525,125 552,132 525,140" fill="${p.flag}"/>
-    <g>
-      <ellipse cx="34" cy="144" rx="16" ry="22" fill="${p.treeDark}"/>
-      <ellipse cx="48" cy="150" rx="14" ry="17" fill="${p.treeLight}"/>
-      <ellipse cx="182" cy="142" rx="12" ry="16" fill="${p.treeDark}"/>
-      <ellipse cx="195" cy="147" rx="10" ry="13" fill="${p.treeLight}"/>
-      <ellipse cx="628" cy="144" rx="18" ry="24" fill="${p.treeDark}"/>
-      <ellipse cx="648" cy="152" rx="15" ry="19" fill="${p.treeLight}"/>
-      <ellipse cx="604" cy="154" rx="11" ry="14" fill="${p.treeLight}"/>
-    </g>
-  </svg>`;
+  bCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  renderGame(bCtx, bw, bh, state, welcomeCam, { hoverTile: null, timeSec: t });
+  lastWelcomeBannerRender = now;
 }
 
 function renderModal(): void {
@@ -3043,7 +2892,7 @@ function renderModal(): void {
       <div class="modal-backdrop">
         <div class="modal-card welcome-hero">
           <div class="welcome-banner">
-            ${renderWelcomeBannerSvg(activeTheme)}
+            <canvas id="welcome-banner-canvas" class="welcome-banner-canvas" aria-hidden="true"></canvas>
             <div class="welcome-banner-scrim"></div>
             <div class="welcome-banner-bar">
               <span class="welcome-status-pill">${escapeHtml(biomeName)} &bull; ${state.holes.length}H &bull; ${state.economy.courseRating.toFixed(1)}&#9733; &bull; $${state.economy.cash.toLocaleString()}</span>
@@ -3108,6 +2957,8 @@ function renderModal(): void {
         </div>
       </div>
     `);
+    lastWelcomeBannerRender = 0;
+    renderWelcomeBanner(performance.now());
     return;
   }
 
@@ -5008,6 +4859,7 @@ function gameLoop(now: number): void {
   } catch (err) {
     console.error('Render error', err);
   }
+  if (modal === 'welcome') renderWelcomeBanner(now);
 
   if (state.playMode.active && (state.playMode.phase === 'swing_power' || state.playMode.phase === 'swing_accuracy')) {
     if (!swingNeedleEl || !swingNeedleEl.isConnected) {

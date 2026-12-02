@@ -2502,19 +2502,6 @@ input[type=range]::-moz-range-thumb {
     transform:none;
   }
 }
-@keyframes welcomeFlagWave {
-  0%, 100% {
-    transform:scaleX(1) skewY(0deg);
-  }
-  50% {
-    transform:scaleX(.88) skewY(-3deg);
-  }
-}
-.welcome-flag {
-  transform-box:fill-box;
-  transform-origin:0 50%;
-  animation:welcomeFlagWave 2.4s ease-in-out infinite;
-}
 .modal-card.welcome-hero {
   max-width:680px;
   width:min(680px, 95vw);
@@ -2535,7 +2522,7 @@ input[type=range]::-moz-range-thumb {
   padding:14px 18px 16px;
   border-bottom:1px solid rgba(255, 255, 255, .1);
 }
-.welcome-banner-svg {
+.welcome-banner-canvas {
   position:absolute;
   inset:0;
   width:100%;
@@ -2547,7 +2534,7 @@ input[type=range]::-moz-range-thumb {
   position:absolute;
   inset:0;
   pointer-events:none;
-  background:linear-gradient(180deg, rgba(6, 18, 12, .38) 0%, rgba(6, 18, 12, .06) 40%, rgba(11, 25, 18, .92) 100%);
+  background:linear-gradient(180deg, rgba(6, 18, 12, .26) 0%, rgba(6, 18, 12, .12) 38%, rgba(11, 25, 18, .92) 100%);
 }
 .welcome-banner-bar {
   position:relative;
@@ -3578,7 +3565,7 @@ input[type=range]::-moz-range-thumb {
 }
 #app[data-theme="light"] .welcome-banner-scrim,
 #app[data-theme="light_green"] .welcome-banner-scrim {
-  background:linear-gradient(180deg, rgba(255, 255, 255, .14) 0%, rgba(255, 255, 255, .02) 38%, var(--lt-modal-top) 100%);
+  background:linear-gradient(180deg, rgba(255, 255, 255, .18) 0%, rgba(255, 255, 255, .10) 36%, var(--lt-modal-top) 100%);
 }
 #app[data-theme="light"] .welcome-status-pill,
 #app[data-theme="light"] .welcome-theme-dots,
@@ -4500,7 +4487,7 @@ input[type=range]::-moz-range-thumb {
   background:linear-gradient(180deg, rgba(19, 40, 72, .98) 0%, rgba(10, 22, 40, .99) 100%);
 }
 #app[data-theme="dark_blue"] .welcome-banner-scrim {
-  background:linear-gradient(180deg, rgba(7, 18, 36, .36) 0%, rgba(7, 18, 36, .06) 40%, rgba(10, 22, 40, .92) 100%);
+  background:linear-gradient(180deg, rgba(7, 18, 36, .26) 0%, rgba(7, 18, 36, .12) 38%, rgba(10, 22, 40, .92) 100%);
 }
 #app[data-theme="dark_blue"] .welcome-status-pill,
 #app[data-theme="dark_blue"] .welcome-theme-dots {

@@ -4702,6 +4702,8 @@ function drawHoverCursor(
     return;
   }
 
+  if (tool === 'select') return;
+
   const radius = tool.startsWith('terrain_') || tool.startsWith('sculpt_') ? state.brushSize - 1 : 0;
   for (let dy = -radius; dy <= radius; dy++) {
     for (let dx = -radius; dx <= radius; dx++) {

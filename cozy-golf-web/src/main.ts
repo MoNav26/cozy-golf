@@ -435,6 +435,9 @@ let pinchStartDist = 0;
 let pinchLastMidX = 0;
 let pinchLastMidY = 0;
 let hadPinchGesture = false;
+let twoFingerTapCandidate = false;
+let twoFingerTapStartMs = 0;
+let twoFingerInitDist = 0;
 let touchPaintTimer: number | null = null;
 
 const cam: CameraState = { x: 0, y: 360, zoom: 0.92 };
@@ -651,9 +654,9 @@ const TOOL_CATALOG: ToolItem[] = [
 
 function getToolDescription(toolId: ToolId): string {
   if (toolId === 'select') {
-    return window.matchMedia('(pointer: coarse)').matches
-      ? 'Tap a building or employee to inspect • Drag to pan • Use Select to return.'
-      : 'Pan & Inspect — Click buildings or holes for details (press R to rotate selected building).';
+    return isCoarseDevice()
+      ? 'Base navigation — drag to pan, pinch to zoom, tap buildings/staff to inspect (2-finger tap clears tool).'
+      : 'Base navigation — pan, inspect buildings/staff, or press R to rotate selected (2× R-Click clears tool).';
   }
   if (toolId === 'rotate') {
     return 'Rotate Building — Click or tap any placed building to spin it 90° through all 4 isometric views.';
@@ -729,6 +732,27 @@ function cancelPlacementModes(clearSelection = false): void {
   }
 }
 
+function returnToNavigateMode(opts?: { silent?: boolean; closeDockIfUnpinned?: boolean }): boolean {
+  const hadActive =
+    state.selectedTool !== 'select' ||
+    Boolean(state.pendingTee || state.movingBuildingId || state.assigningStaffZoneId);
+  cancelPlacementModes();
+  state.selectedTool = 'select';
+  hoverTile = null;
+  canvas.style.cursor = 'grab';
+  if (opts?.closeDockIfUnpinned && !state.settings.dockPinned) {
+    const ae = document.activeElement as HTMLElement | null;
+    if (ae && ae.closest('.bottom-dock-shell')) ae.blur();
+    dockFocused = false;
+  }
+  if (!opts?.silent && hadActive) {
+    audioEngine.playSfx('ui_cancel', state.settings);
+    showToast('Navigation mode — no tool active.');
+  }
+  renderHud();
+  return hadActive;
+}
+
 function handleSwingWithAutoCenter(): void {
   const prevPhase = state.playMode.phase;
   const prevIdx = state.playMode.currentIdx;
@@ -782,9 +806,7 @@ window.addEventListener('keydown', (e) => {
       audioEngine.playSfx('ui_tick', state.settings);
       renderHud();
     } else {
-      state.selectedTool = 'select';
-      audioEngine.playSfx('ui_click', state.settings);
-      renderHud();
+      returnToNavigateMode();
     }
     return;
   }
@@ -939,10 +961,7 @@ window.addEventListener('keydown', (e) => {
       showToast('Bulldoze / Demolish tool active.');
       renderHud();
     } else if (lk === 'v' || lk === 'q') {
-      cancelPlacementModes();
-      state.selectedTool = 'select';
-      audioEngine.playSfx('ui_click', state.settings);
-      renderHud();
+      returnToNavigateMode();
     } else if (lk === 'r') {
       triggerRotateAction();
     } else if (lk === 't') {
@@ -973,7 +992,7 @@ window.addEventListener('keydown', (e) => {
         const matching = TOOL_CATALOG.filter(
           (t) => t.cat === state.selectedCategory && (nextSub === 'all' || t.subcat === nextSub)
         );
-        if (matching.length > 0 && !matching.some((t) => t.id === state.selectedTool)) {
+        if (state.selectedTool !== 'select' && matching.length > 0 && !matching.some((t) => t.id === state.selectedTool)) {
           const first = matching.find((t) => !isToolLocked(state, t.id));
           if (first) state.selectedTool = first.id;
         }
@@ -988,12 +1007,13 @@ window.addEventListener('keydown', (e) => {
         dockFocused = true;
         state.selectedCategory = cat;
         cancelPlacementModes();
-        const activeSub = DOCK_SUBCATS[cat] ? selectedSubcat[cat] || 'all' : 'all';
-        const first = TOOL_CATALOG.find(
-          (t) => t.cat === cat && (activeSub === 'all' || t.subcat === activeSub) && !isToolLocked(state, t.id)
-        );
-        if (first) state.selectedTool = first.id;
-        else state.selectedTool = 'select';
+        if (state.selectedTool !== 'select') {
+          const activeSub = DOCK_SUBCATS[cat] ? selectedSubcat[cat] || 'all' : 'all';
+          const first = TOOL_CATALOG.find(
+            (t) => t.cat === cat && (activeSub === 'all' || t.subcat === activeSub) && !isToolLocked(state, t.id)
+          );
+          state.selectedTool = first ? first.id : 'select';
+        }
         audioEngine.playSfx('ui_click', state.settings);
         renderHud();
       }
@@ -1161,14 +1181,7 @@ canvas.addEventListener('contextmenu', (e) => {
     now - lastRightClickMs <= 380 && Math.hypot(e.clientX - lastRightClickX, e.clientY - lastRightClickY) <= 28;
   if (isDoubleRight) {
     lastRightClickMs = 0;
-    const hadPending = Boolean(state.pendingTee || state.movingBuildingId || state.assigningStaffZoneId);
-    const wasTool = state.selectedTool !== 'select';
-    cancelPlacementModes();
-    state.selectedTool = 'select';
-    canvas.style.cursor = 'grab';
-    audioEngine.playSfx('ui_cancel', state.settings);
-    if (wasTool || hadPending) showToast('Select mode active.');
-    renderHud();
+    returnToNavigateMode({ closeDockIfUnpinned: true });
     return;
   }
   lastRightClickMs = now;
@@ -1302,6 +1315,18 @@ canvas.addEventListener('pointerdown', (e) => {
     pinchStartDist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
     pinchLastMidX = (pts[0].x + pts[1].x) * 0.5;
     pinchLastMidY = (pts[0].y + pts[1].y) * 0.5;
+    if (
+      activePointers.size === 2 &&
+      !state.playMode.active &&
+      modal === 'none' &&
+      pts.every((p) => p.pointerType === 'touch')
+    ) {
+      twoFingerTapCandidate = true;
+      twoFingerTapStartMs = performance.now();
+      twoFingerInitDist = pinchStartDist;
+    } else {
+      twoFingerTapCandidate = false;
+    }
     return;
   }
 
@@ -1418,11 +1443,15 @@ canvas.addEventListener('pointermove', (e) => {
     ptr.x = e.clientX;
     ptr.y = e.clientY;
     ptr.maxMove = Math.max(ptr.maxMove, Math.hypot(e.clientX - ptr.startX, e.clientY - ptr.startY));
+    if (twoFingerTapCandidate && ptr.maxMove > 18) twoFingerTapCandidate = false;
   }
 
   if (activePointers.size >= 2) {
     const pts = Array.from(activePointers.values());
     const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+    if (twoFingerTapCandidate && (activePointers.size > 2 || Math.abs(dist - twoFingerInitDist) > 16)) {
+      twoFingerTapCandidate = false;
+    }
     const midX = (pts[0].x + pts[1].x) * 0.5;
     const midY = (pts[0].y + pts[1].y) * 0.5;
 
@@ -1569,6 +1598,13 @@ function handlePointerFinish(e: PointerEvent): void {
   }
   if (activePointers.size === 0) {
     hadPinchGesture = false;
+    if (twoFingerTapCandidate) {
+      twoFingerTapCandidate = false;
+      if (performance.now() - twoFingerTapStartMs <= 340 && !state.playMode.active && modal === 'none') {
+        returnToNavigateMode({ closeDockIfUnpinned: true });
+        return;
+      }
+    }
   }
 }
 
@@ -1995,15 +2031,17 @@ function renderHud(): void {
       staff: 'Staff',
     };
     const catLabel = catNames[state.selectedCategory] || state.selectedCategory;
+    const hasPendingPlacement = Boolean(state.pendingTee || state.movingBuildingId || state.assigningStaffZoneId);
+    const hasActiveTool = state.selectedTool !== 'select' || hasPendingPlacement;
     const toolLabel = isStaffTab
       ? `Staff (${state.staff.length})`
-      : state.selectedTool === 'select'
-      ? 'Select'
+      : !hasActiveTool
+      ? `Build · ${catLabel}`
       : state.selectedTool === 'rotate'
-      ? 'Rotate'
+      ? `${catLabel} · Rotate`
       : state.selectedTool === 'bulldoze'
-      ? 'Bulldoze'
-      : TOOL_CATALOG.find((t) => t.id === state.selectedTool)?.label ?? 'Select';
+      ? `${catLabel} · Bulldoze`
+      : `${catLabel} · ${TOOL_CATALOG.find((t) => t.id === state.selectedTool)?.label ?? 'Select'}`;
     const filteredStaff = state.staff.filter((s) => staffDockFilter === 'all' || s.role === staffDockFilter);
     const subtabsHtml =
       !isStaffTab && subcatDefs
@@ -2102,8 +2140,13 @@ function renderHud(): void {
         <div class="dock-tab-bar">
           <button class="dock-tab-handle" data-action="toggle-dock-collapse" aria-expanded="${openNow ? 'true' : 'false'}" title="${openNow ? 'Hide Build Menu (B)' : 'Open Build Menu (B)'}">
             <span class="dock-tab-chevron" aria-hidden="true">▲</span>
-            <span class="dock-tab-label">${escapeHtml(catLabel)} · ${escapeHtml(toolLabel)}</span>
+            <span class="dock-tab-label">${escapeHtml(toolLabel)}</span>
           </button>
+          ${
+            hasActiveTool
+              ? `<button class="dock-tab-clear" data-action="clear-tool" title="Clear active tool &amp; navigate (2-Finger Tap / 2× R-Click)" aria-label="Clear active tool">${SVG_ICONS.close}</button>`
+              : ''
+          }
           <button class="dock-tab-pin dock-pin-btn ${isPinned ? 'active' : ''}" data-action="toggle-dock-pin" title="${isPinned ? 'Pinned open — tap to auto-hide (P)' : 'Auto-hide behind tab — tap to pin open (P)'}">
             ${SVG_ICONS.pin}
           </button>
@@ -2137,7 +2180,7 @@ function renderHud(): void {
                 <button class="btn sq-btn dock-history-btn" id="btn-dock-undo" data-action="undo" title="Undo (Ctrl+Z)" ${canUndo() ? '' : 'disabled'}>${SVG_ICONS.undo}</button>
                 <button class="btn sq-btn dock-history-btn" id="btn-dock-redo" data-action="redo" title="Redo (Ctrl+Y)" ${canRedo() ? '' : 'disabled'}>${SVG_ICONS.redo}</button>
                 <div class="bar-divider" aria-hidden="true"></div>
-                <button class="btn sq-btn ${state.selectedTool === 'select' ? 'btn-gold' : ''}" data-action="tool" data-val="select" title="Select / Pan & Inspect (V)">${SVG_ICONS.pan}<span class="btn-label-mobile">Select</span></button>
+                <button class="btn sq-btn" data-action="tool" data-val="select" title="Clear Tool / Base Navigation (V • 2× R-Click • 2-Finger Tap)">${SVG_ICONS.pan}<span class="btn-label-mobile">Navigate</span></button>
                 <button class="btn sq-btn ${state.selectedTool === 'rotate' ? 'btn-gold' : ''}" data-action="rotate-btn" title="Rotate Placement (R) — Current: ${state.buildingRotation * 90}°">
                   ${SVG_ICONS.rotatePlacement}<span class="sq-badge">${state.buildingRotation * 90}°</span>
                 </button>
@@ -2778,6 +2821,7 @@ function renderModal(): void {
     const shortcutsHtml = isCoarseDevice()
       ? `<span><strong>Drag</strong> Pan</span>
          <span><strong>Pinch</strong> Zoom</span>
+         <span><strong>2-Finger Tap</strong> Navigate</span>
          <span><strong>Long-Press</strong> Paint</span>
          <span><strong>Tap Tile / Menu</strong> Place &amp; Inspect</span>
          <span><strong>Tap Meter</strong> Swing</span>`
@@ -2931,8 +2975,8 @@ function renderModal(): void {
               <div><kbd>1–6</kbd> Dock Tabs</div>
               <div><kbd>Tab</kbd> Sub-Category</div>
               <div><kbd>X / Del</kbd> Bulldoze / Sell</div>
-              <div><kbd>V / Q</kbd> Select Tool</div>
-              <div><kbd>2× R-Click</kbd> Select Mode</div>
+              <div><kbd>V / Q</kbd> Navigate (No Tool)</div>
+              <div><kbd>2× R-Click / 2-Finger Tap</kbd> Clear Tool</div>
               <div><kbd>R / T</kbd> Rotate / Style</div>
               <div><kbd>[ / ]</kbd> Brush Size</div>
               <div><kbd>U / N</kbd> Upgrade / Move</div>
@@ -3630,12 +3674,13 @@ document.addEventListener('click', (e) => {
       dockCollapsed = false;
       dockFocused = true;
       cancelPlacementModes();
-      const activeSub = DOCK_SUBCATS[cat] ? selectedSubcat[cat] || 'all' : 'all';
-      const first = TOOL_CATALOG.find(
-        (t) => t.cat === cat && (activeSub === 'all' || t.subcat === activeSub) && !isToolLocked(state, t.id)
-      );
-      if (first) state.selectedTool = first.id;
-      else state.selectedTool = 'select';
+      if (state.selectedTool !== 'select') {
+        const activeSub = DOCK_SUBCATS[cat] ? selectedSubcat[cat] || 'all' : 'all';
+        const first = TOOL_CATALOG.find(
+          (t) => t.cat === cat && (activeSub === 'all' || t.subcat === activeSub) && !isToolLocked(state, t.id)
+        );
+        state.selectedTool = first ? first.id : 'select';
+      }
       audioEngine.playSfx('ui_click', state.settings);
       renderHud();
       break;
@@ -3649,7 +3694,7 @@ document.addEventListener('click', (e) => {
       const matching = TOOL_CATALOG.filter(
         (t) => t.cat === state.selectedCategory && (nextSub === 'all' || t.subcat === nextSub)
       );
-      if (matching.length > 0 && !matching.some((t) => t.id === state.selectedTool)) {
+      if (state.selectedTool !== 'select' && matching.length > 0 && !matching.some((t) => t.id === state.selectedTool)) {
         const first = matching.find((t) => !isToolLocked(state, t.id));
         if (first) state.selectedTool = first.id;
       }
@@ -3659,6 +3704,10 @@ document.addEventListener('click', (e) => {
     }
     case 'tool': {
       const toolId = val as ToolId;
+      if (toolId === 'select' || state.selectedTool === toolId) {
+        returnToNavigateMode();
+        break;
+      }
       if (isToolLocked(state, toolId)) {
         showToast(getUnlockMessage(toolId));
         audioEngine.playSfx('ui_wrong', state.settings);
@@ -3670,6 +3719,9 @@ document.addEventListener('click', (e) => {
       renderHud();
       break;
     }
+    case 'clear-tool':
+      returnToNavigateMode({ closeDockIfUnpinned: true });
+      break;
     case 'cycle-style':
       state.buildingStyle = (state.buildingStyle + 1) % 3;
       audioEngine.playSfx('ui_tick', state.settings);

@@ -674,6 +674,7 @@ html,body,#app {
   text-overflow:ellipsis;
   max-width:52vw;
 }
+.dock-tab-clear,
 .dock-tab-pin {
   display:inline-flex;
   align-items:center;
@@ -689,11 +690,18 @@ html,body,#app {
   cursor:pointer;
   transition:background .15s var(--ease-out),color .15s var(--ease-out),border-color .15s var(--ease-out);
 }
+.dock-tab-clear {
+  border-color:rgba(242,209,107,.38);
+  background:rgba(242,209,107,.14);
+  color:var(--accent-gold);
+}
+.dock-tab-clear>.ui-icon,
 .dock-tab-pin>.ui-icon {
   width:15px;
   height:15px;
   margin-right:0;
 }
+.dock-tab-clear:hover,
 .dock-tab-pin:hover {
   background:var(--bg-card-hover);
   color:var(--text-main);
@@ -1263,7 +1271,7 @@ html,body,#app {
     backdrop-filter:none!important;
     -webkit-backdrop-filter:none!important
   }
-  button,.btn,.seg-btn,.cat-tab,.dock-subtab,.dock-tab-handle,.dock-tab-pin,.tool-btn,.club-btn,.quick-pad-btn,.fan-fab,.fan-item {
+  button,.btn,.seg-btn,.cat-tab,.dock-subtab,.dock-tab-handle,.dock-tab-clear,.dock-tab-pin,.tool-btn,.club-btn,.quick-pad-btn,.fan-fab,.fan-item {
     touch-action:manipulation
   }
   .btn,.seg-btn,.cat-tab {
@@ -1274,6 +1282,7 @@ html,body,#app {
     padding:4px 12px;
     font-size:11.5px
   }
+  .dock-tab-clear,
   .dock-tab-pin {
     width:34px;
     height:34px;
@@ -3609,6 +3618,17 @@ input[type=range]::-moz-range-thumb {
 #app[data-theme="light_green"] .dock-tab-handle {
   color:var(--text-main);
 }
+#app[data-theme="light"] .dock-tab-clear,
+#app[data-theme="light_green"] .dock-tab-clear {
+  background:var(--lt-tint-mid);
+  border-color:var(--lt-border-mid);
+  color:var(--lt-active-text);
+}
+#app[data-theme="light"] .dock-tab-clear:hover,
+#app[data-theme="light_green"] .dock-tab-clear:hover {
+  background:linear-gradient(180deg,var(--lt-active-top),var(--lt-active-bot));
+  border-color:var(--lt-active-border);
+}
 #app[data-theme="light"] .dock-tab-pin,
 #app[data-theme="light_green"] .dock-tab-pin {
   background:rgba(255, 255, 255, .82);
@@ -4186,6 +4206,11 @@ input[type=range]::-moz-range-thumb {
   50% {
     box-shadow:0 0 0 3px rgba(168,217,255,.98), 0 0 26px rgba(126,196,255,.6);
   }
+}
+#app[data-theme="dark_blue"] .dock-tab-clear {
+  background:rgba(126, 196, 255, .16);
+  border-color:rgba(126, 196, 255, .42);
+  color:var(--accent-gold);
 }
 #app[data-theme="dark_blue"] .tutorial-highlight {
   animation:tutorialPulseDarkBlue 1.5s ease-in-out infinite;

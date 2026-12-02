@@ -57,7 +57,7 @@ class ProceduralSpriteStore {
     this.activeState = state;
     this.activeViewportW = width;
     this.activeViewportH = height;
-    const key = `${cam.x.toFixed(1)}:${cam.y.toFixed(1)}:${cam.zoom.toFixed(3)}:${(state.settings?.mapRotation || 0) % 4}:${state.__rev || 0}:${width}:${height}`;
+    const key = `${cam.x.toFixed(1)}:${cam.y.toFixed(1)}:${cam.zoom.toFixed(3)}:${(state.settings?.mapRotation || 0) % 4}:${state.settings?.cameraView === 'topdown' ? 'td' : 'iso'}:${state.__rev || 0}:${width}:${height}`;
     if (this.patternKey !== key) {
       this.patternKey = key;
       for (const pat of this.terrainPatterns.values()) {

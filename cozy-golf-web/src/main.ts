@@ -19,7 +19,7 @@ import {
 } from './engine/builderEngine';
 import { isStandaloneEmbeddedBuild, safeStorageSet } from './engine/embeddedAssets';
 import { canRedo, canUndo, captureSnapshot, clearHistory, pushUndoSnapshot, redoState, undoState } from './engine/historyEngine';
-import { getInterpolatedElevation, gridToScreen, rotateGridForView, screenToGrid, syncIsoView } from './engine/isoMath';
+import { getInterpolatedElevation, gridToScreen, gridToWorld, screenToGrid, syncIsoView } from './engine/isoMath';
 import {
   createBlankResortState,
   createInitialGameState,
@@ -69,6 +69,7 @@ import type {
   AssetMode,
   BiomeTheme,
   CameraState,
+  CameraViewMode,
   GameState,
   PlayerSkillKey,
   ShotShape,
@@ -83,6 +84,16 @@ import { renderTutorialOverlay, TUTORIAL_STEPS, type TutorialStepId } from './ui
 type ModalId = 'none' | 'welcome' | 'settings' | 'resort' | 'tournaments' | 'skills' | 'save' | 'load';
 
 let state: GameState = createInitialGameState('parkland', 'Emerald Valley Golf Resort');
+const initSavedCameraView = (() => {
+  try {
+    return window.localStorage.getItem('cozy_golf_camera_view');
+  } catch {
+    return null;
+  }
+})();
+if (initSavedCameraView === 'topdown' || initSavedCameraView === 'iso') {
+  state.settings.cameraView = initSavedCameraView;
+}
 syncIsoView(state);
 let modal: ModalId = 'welcome';
 let hoverTile: { x: number; y: number } | null = null;
@@ -230,6 +241,32 @@ function applyUiTheme(next: UiTheme, rerenderSettings = false): void {
   renderHud();
   if (rerenderSettings && (modal === 'settings' || modal === 'welcome')) renderModal();
   showToast(`${meta.label} theme enabled.`);
+}
+
+function normalizeCameraView(raw: unknown): CameraViewMode {
+  return raw === 'topdown' ? 'topdown' : 'iso';
+}
+
+function applyCameraView(next: CameraViewMode, rerenderModal = false): void {
+  const mode = normalizeCameraView(next);
+  syncIsoView(state);
+  const center = screenToGrid(window.innerWidth / 2, window.innerHeight / 2, cam, window.innerWidth, window.innerHeight, state);
+  const clampedGx = Math.max(0, Math.min(state.mapWidth, center.gx));
+  const clampedGy = Math.max(0, Math.min(state.mapHeight, center.gy));
+  state.settings.cameraView = mode;
+  writeUiPref('cozy_golf_camera_view', mode);
+  syncIsoView(state);
+  centerCameraOnGrid(clampedGx, clampedGy);
+  lastWindDialKey = '';
+  needsModalBgRender = true;
+  audioEngine.playSfx(mode === 'topdown' ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
+  renderHud();
+  if (rerenderModal && modal === 'settings') renderModal();
+  if (modal === 'welcome') {
+    lastWelcomeBannerRender = 0;
+    renderWelcomeBanner(performance.now());
+  }
+  showToast(mode === 'topdown' ? 'Top-Down View enabled.' : 'Isometric View enabled.');
 }
 
 function cycleUiTheme(rerenderSettings = false): void {
@@ -505,9 +542,9 @@ resizeCanvas();
 
 function centerCameraOnGrid(gx: number, gy: number): void {
   syncIsoView(state);
-  const [rx, ry] = rotateGridForView(gx, gy);
-  cam.x = (rx - ry) * 32;
-  cam.y = (rx + ry) * 16 - 20;
+  const { wx, wy } = gridToWorld(gx, gy);
+  cam.x = wx;
+  cam.y = wy;
 }
 centerCameraOnGrid(20, 22);
 
@@ -538,10 +575,11 @@ function windDirLabel(rad: number): string {
   return dirs[idx];
 }
 
-function getScreenWindAngle(windAngle: number, mapRotation: number): number {
+function getScreenWindAngle(windAngle: number, mapRotation: number, cameraView?: CameraViewMode): number {
   const rotAngle = windAngle + ((mapRotation || 0) * Math.PI) / 2;
   const gx = Math.cos(rotAngle);
   const gy = Math.sin(rotAngle);
+  if (cameraView === 'topdown') return Math.atan2(gy, gx);
   return Math.atan2((gx + gy) * 0.5, gx - gy);
 }
 
@@ -961,6 +999,9 @@ window.addEventListener('keydown', (e) => {
       audioEngine.playSfx('ui_click', state.settings);
       showToast('Bulldoze / Demolish tool active.');
       renderHud();
+    } else if (lk === 'v' && e.shiftKey) {
+      applyCameraView(state.settings.cameraView === 'topdown' ? 'iso' : 'topdown', false);
+      return;
     } else if (lk === 'v' || lk === 'q') {
       returnToNavigateMode();
     } else if (lk === 'r') {
@@ -1765,10 +1806,13 @@ function renderMoveBanner(): string {
 
 function renderFanMenu(): string {
   if (state.selectedEntityId || state.selectedStaffId || mobileDrawerOpen) return '';
+  const isTopDown = state.settings.cameraView === 'topdown';
+  const viewFanItem = `<button class="fan-item" data-action="toggle-camera-view" title="Toggle Top-Down View">${isTopDown ? SVG_ICONS.viewIso : SVG_ICONS.viewTopDown}<span>${isTopDown ? 'Iso View' : 'Top-Down'}</span></button>`;
   if (state.playMode.active) {
     return `<div class="fan-menu${state.uiFanOpen ? ' open' : ''}">
       <button class="fan-fab" data-action="toggle-fan" title="Quick actions" aria-label="Quick actions">${SVG_ICONS.menu}</button>
       <div class="fan-items">
+        ${viewFanItem}
         <button class="fan-item" data-action="toggle-mute" title="${state.settings.muted ? 'Unmute Audio' : 'Mute Audio'}">${state.settings.muted ? SVG_ICONS.speakerOff : SVG_ICONS.speaker}<span>${state.settings.muted ? 'Unmute' : 'Mute'}</span></button>
         <button class="fan-item" data-action="start-tutorial" title="Interactive Tutorial">${SVG_ICONS.tutorial}<span>Tutorial</span></button>
         <button class="fan-item" data-action="open-modal" data-val="settings" title="Settings">${SVG_ICONS.settings}<span>Settings</span></button>
@@ -1779,6 +1823,7 @@ function renderFanMenu(): string {
   return `<div class="fan-menu${state.uiFanOpen ? ' open' : ''}">
     <button class="fan-fab" data-action="toggle-fan" title="Quick actions" aria-label="Quick actions">${SVG_ICONS.menu}</button>
     <div class="fan-items">
+      ${viewFanItem}
       <button class="fan-item" data-action="toggle-mute" title="${state.settings.muted ? 'Unmute Audio' : 'Mute Audio'}">${state.settings.muted ? SVG_ICONS.speakerOff : SVG_ICONS.speaker}<span>${state.settings.muted ? 'Unmute' : 'Mute'}</span></button>
       <button class="fan-item" data-action="start-tutorial" title="Interactive Tutorial">${SVG_ICONS.tutorial}<span>Tutorial</span></button>
       <button class="fan-item" data-action="title-screen" title="Title Screen">${SVG_ICONS.home}<span>Title</span></button>
@@ -1813,7 +1858,7 @@ function renderHud(): void {
   const initCap = getMaxGolferCapacity(state);
   const initTod = state.economy.timeOfDay;
   const initTodDotCls = initTod > 0.85 ? 'tod-dot night' : initTod > 0.65 ? 'tod-dot dusk' : 'tod-dot';
-  const initWindRad = getScreenWindAngle(state.windAngle, state.settings.mapRotation || 0);
+  const initWindRad = getScreenWindAngle(state.windAngle, state.settings.mapRotation || 0, state.settings.cameraView);
   const spNow = state.playerProfile.skillPoints;
   const lvlNow = state.playerProfile.level;
 
@@ -1871,6 +1916,7 @@ function renderHud(): void {
         <button class="btn sq-btn" data-action="load-local" title="Load Saved Resort">${SVG_ICONS.folder}</button>
         <button class="btn sq-btn ${state.settings.muted ? 'btn-danger' : ''}" data-action="toggle-mute" title="${state.settings.muted ? 'Unmute Audio' : 'Mute Audio'}">${state.settings.muted ? SVG_ICONS.speakerOff : SVG_ICONS.speaker}</button>
         <button class="btn sq-btn" data-action="rotate-map" title="Rotate Map 90° (M)">${SVG_ICONS.rotateMap}<span class="sq-badge">${(state.settings.mapRotation || 0) * 90}°</span></button>
+        <button class="btn sq-btn ${state.settings.cameraView === 'topdown' ? 'btn-gold' : ''}" data-action="toggle-camera-view" title="${state.settings.cameraView === 'topdown' ? 'Switch to Isometric View (Shift+V)' : 'Switch to Top-Down View (Shift+V)'}">${state.settings.cameraView === 'topdown' ? SVG_ICONS.viewIso : SVG_ICONS.viewTopDown}<span class="sq-badge">${state.settings.cameraView === 'topdown' ? 'TOP' : 'ISO'}</span></button>
         <button class="btn sq-btn ${isLightUiTheme(state.settings.uiTheme) ? 'btn-gold' : ''}" data-action="toggle-ui-theme" title="Cycle UI Theme (${escapeHtml(getUiThemeMeta(normalizeUiTheme(state.settings.uiTheme)).label)} • L)">${isLightUiTheme(state.settings.uiTheme) ? SVG_ICONS.moon : SVG_ICONS.sun}</button>
         <button class="btn sq-btn" data-action="title-screen" title="Title Screen — New or Blank Resort">${SVG_ICONS.home}</button>
         <button class="btn sq-btn ${tutorialActive ? 'btn-gold' : ''}" data-action="start-tutorial" title="Interactive Tutorial">${SVG_ICONS.tutorial}</button>
@@ -2506,7 +2552,7 @@ function updateHudTick(): void {
     if (skillBadge.textContent !== badgeTxt) skillBadge.textContent = badgeTxt;
   }
 
-  const windRad = getScreenWindAngle(state.windAngle, state.settings.mapRotation || 0);
+  const windRad = getScreenWindAngle(state.windAngle, state.settings.mapRotation || 0, state.settings.cameraView);
   setText('stat-wind', `${state.windSpeed} ${windDirLabel(windRad)}`);
   const windDialKey = `${windRad.toFixed(3)}`;
   if (windDialKey !== lastWindDialKey) {
@@ -2822,10 +2868,8 @@ function renderWelcomeBanner(now: number): void {
   }
 
   syncIsoView(state);
-  const [rx, ry] = rotateGridForView(ax, ay);
   const t = now / 1000;
-  const baseX = (rx - ry) * 32;
-  const baseY = (rx + ry) * 16 - 20;
+  const { wx: baseX, wy: baseY } = gridToWorld(ax, ay);
   const welcomeCam: CameraState = {
     x: baseX + Math.sin(t * 0.22) * 72,
     y: baseY + Math.cos(t * 0.17) * 28,
@@ -3019,6 +3063,13 @@ function renderModal(): void {
                   (t) =>
                     `<button class="seg-btn ${normalizeUiTheme(s.uiTheme) === t.id ? 'active' : ''}" data-action="set-ui-theme" data-val="${t.id}"><span class="biome-swatch" style="background:${t.swatch}"></span>${t.short}</button>`
                 ).join('')}
+              </div>
+            </div>
+            <div class="setting-row">
+              <span>Camera View (Shift+V)</span>
+              <div class="seg-group">
+                <button class="seg-btn ${s.cameraView !== 'topdown' ? 'active' : ''}" data-action="set-camera-view" data-val="iso">Isometric</button>
+                <button class="seg-btn ${s.cameraView === 'topdown' ? 'active' : ''}" data-action="set-camera-view" data-val="topdown">Top-Down</button>
               </div>
             </div>
             <div class="setting-row">
@@ -3717,6 +3768,12 @@ document.addEventListener('click', (e) => {
       showToast(`Map rotated ${nextRot * 90}°.`);
       break;
     }
+    case 'toggle-camera-view':
+      applyCameraView(state.settings.cameraView === 'topdown' ? 'iso' : 'topdown', modal === 'settings');
+      break;
+    case 'set-camera-view':
+      applyCameraView(normalizeCameraView(val), true);
+      break;
     case 'speed':
       state.settings.simSpeed = Number(val) as 0 | 1 | 2 | 3;
       if (Number(val) > 0) state.settings.lastSimSpeed = Number(val) as 1 | 2 | 3;
@@ -4839,9 +4896,7 @@ function gameLoop(now: number): void {
       const pBall = state.balls.find((b) => b.isPlayerBall);
       if (pBall) {
         syncIsoView(state);
-        const [rx, ry] = rotateGridForView(pBall.x, pBall.y);
-        const targetX = (rx - ry) * 32;
-        const targetY = (rx + ry) * 16 - 20;
+        const { wx: targetX, wy: targetY } = gridToWorld(pBall.x, pBall.y);
         cam.x += (targetX - cam.x) * Math.min(1, dt * 4);
         cam.y += (targetY - cam.y) * Math.min(1, dt * 4);
       }

@@ -1,22 +1,33 @@
-import type { CameraState, GameState } from '../types';
+import type { CameraState, CameraViewMode, GameState } from '../types';
 import { getTile } from './mapEngine';
 
 export const TILE_W = 64;
 export const TILE_H = 32;
+export const TOPDOWN_TILE = 44;
 export const ELEV_STEP = 11;
 
 let activeMapRotation: 0 | 1 | 2 | 3 = 0;
 let activeMapWidth = 44;
 let activeMapHeight = 44;
+let activeCameraView: CameraViewMode = 'iso';
 
 export function syncIsoView(state: Pick<GameState, 'mapWidth' | 'mapHeight' | 'settings'>): void {
   activeMapRotation = ((state.settings?.mapRotation ?? 0) % 4) as 0 | 1 | 2 | 3;
   activeMapWidth = state.mapWidth;
   activeMapHeight = state.mapHeight;
+  activeCameraView = state.settings?.cameraView === 'topdown' ? 'topdown' : 'iso';
 }
 
 export function getActiveMapRotation(): 0 | 1 | 2 | 3 {
   return activeMapRotation;
+}
+
+export function getActiveCameraView(): CameraViewMode {
+  return activeCameraView;
+}
+
+export function isTopDownView(): boolean {
+  return activeCameraView === 'topdown';
 }
 
 export function rotateGridForView(gx: number, gy: number): [number, number] {
@@ -75,6 +86,20 @@ export function getInterpolatedElevation(state: GameState, gx: number, gy: numbe
   return top * (1 - fy) + bot * fy;
 }
 
+export function gridToWorld(gx: number, gy: number, elev = 0): { wx: number; wy: number } {
+  const [rx, ry] = rotateGridForView(gx, gy);
+  if (activeCameraView === 'topdown') {
+    return {
+      wx: (rx - activeMapWidth / 2) * TOPDOWN_TILE,
+      wy: (ry - activeMapHeight / 2) * TOPDOWN_TILE,
+    };
+  }
+  return {
+    wx: (rx - ry) * (TILE_W / 2),
+    wy: (rx + ry) * (TILE_H / 2) - elev * ELEV_STEP,
+  };
+}
+
 export function gridToScreen(
   gx: number,
   gy: number,
@@ -83,17 +108,15 @@ export function gridToScreen(
   canvasW: number,
   canvasH: number
 ): { sx: number; sy: number } {
-  const [rx, ry] = rotateGridForView(gx, gy);
-  const isoX = (rx - ry) * (TILE_W / 2);
-  const isoY = (rx + ry) * (TILE_H / 2) - elev * ELEV_STEP;
+  const { wx, wy } = gridToWorld(gx, gy, elev);
   return {
-    sx: (isoX - cam.x) * cam.zoom + canvasW / 2,
-    sy: (isoY - cam.y) * cam.zoom + canvasH / 2,
+    sx: (wx - cam.x) * cam.zoom + canvasW / 2,
+    sy: (wy - cam.y) * cam.zoom + canvasH / 2,
   };
 }
 
 /**
- * Elevation-aware screen-to-grid picking, respecting active 4-way map rotation.
+ * Elevation-aware screen-to-grid picking, respecting active 4-way map rotation and camera view mode.
  */
 export function screenToGrid(
   sx: number,
@@ -106,6 +129,13 @@ export function screenToGrid(
   if (state) syncIsoView(state);
   const worldX = (sx - canvasW / 2) / cam.zoom + cam.x;
   const worldY = (sy - canvasH / 2) / cam.zoom + cam.y;
+
+  if (activeCameraView === 'topdown') {
+    const vx = worldX / TOPDOWN_TILE + activeMapWidth / 2;
+    const vy = worldY / TOPDOWN_TILE + activeMapHeight / 2;
+    const [gx, gy] = unrotateGridFromView(vx, vy);
+    return { gx, gy, tileX: Math.floor(gx), tileY: Math.floor(gy) };
+  }
 
   if (state) {
     for (let testElev = 6; testElev >= 0; testElev--) {

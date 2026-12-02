@@ -22,11 +22,13 @@ import {
   getCornerElevation,
   getInterpolatedElevation,
   gridToScreen,
+  isTopDownView,
   rotateGridForView,
   screenToGrid,
   syncIsoView,
   TILE_H,
   TILE_W,
+  TOPDOWN_TILE,
 } from './isoMath';
 import {
   canPlaceBuildingAt,
@@ -50,7 +52,7 @@ export function resolveVisualMode(_state: GameState): AssetMode {
 
 function getIsoDepth(gx: number, gy: number): number {
   const [rx, ry] = rotateGridForView(gx, gy);
-  return rx + ry;
+  return isTopDownView() ? ry : rx + ry;
 }
 
 const sortListCache: Array<{ depth: number; draw: () => void }> = [];
@@ -162,8 +164,8 @@ function renderConnectedBunkers(
       : proceduralSprites.getTerrainPattern(ctx, state.theme, 'sand', 0);
   const fillStyle = pat ?? BIOMES[state.theme].sand[0];
   const expand = 1.025;
-  const marginX = TILE_W * zoom * 2.5;
-  const marginY = TILE_H * zoom * 4.5;
+  const marginX = Math.max(TILE_W, TOPDOWN_TILE) * zoom * 2.5;
+  const marginY = Math.max(TILE_H, TOPDOWN_TILE) * zoom * 4.5;
   const cornerPt = (cx: number, cy: number) => gridToScreen(cx, cy, getInterpolatedElevation(state, cx, cy), cam, w, h);
 
   ctx.save();
@@ -309,8 +311,15 @@ export function renderGame(
     state.__geomRev = state.__rev;
   }
 
+  const topDown = isTopDownView();
   const cornerScreen = (vx: number, vy: number) => {
     const [rx, ry] = rotateGridForView(vx, vy);
+    if (topDown) {
+      return {
+        sx: ((rx - mw / 2) * TOPDOWN_TILE - cam.x) * cam.zoom + w / 2,
+        sy: ((ry - mh / 2) * TOPDOWN_TILE - cam.y) * cam.zoom + h / 2,
+      };
+    }
     const elev = geomH![vy * (mw + 1) + vx];
     return {
       sx: ((rx - ry) * (TILE_W / 2) - cam.x) * cam.zoom + w / 2,
@@ -319,8 +328,8 @@ export function renderGame(
   };
 
   const zoom = cam.zoom;
-  const marginX = TILE_W * zoom * 2.5;
-  const marginY = TILE_H * zoom * 4.5;
+  const marginX = Math.max(TILE_W, TOPDOWN_TILE) * zoom * 2.5;
+  const marginY = Math.max(TILE_H, TOPDOWN_TILE) * zoom * 4.5;
   const mRot = ((state.settings?.mapRotation || 0) % 4 + 4) % 4;
   const yStart = mRot === 1 || mRot === 2 ? mh - 1 : 0;
   const yEnd = mRot === 1 || mRot === 2 ? -1 : mh;
@@ -352,18 +361,20 @@ export function renderGame(
 
       drawTileTerrain(ctx, state, tile, pN, pE, pS, pW, hN, hE, hS, hW, zoom, mode, opts.timeSec);
 
-      if (mRot === 0) {
-        if (ty === mh - 1) drawBorderCliff(ctx, pW, pS, biome.cliffLeft, zoom, mode, state.theme);
-        if (tx === mw - 1) drawBorderCliff(ctx, pS, pE, biome.cliffRight, zoom, mode, state.theme);
-      } else if (mRot === 1) {
-        if (tx === mw - 1) drawBorderCliff(ctx, pS, pE, biome.cliffLeft, zoom, mode, state.theme);
-        if (ty === 0) drawBorderCliff(ctx, pE, pN, biome.cliffRight, zoom, mode, state.theme);
-      } else if (mRot === 2) {
-        if (ty === 0) drawBorderCliff(ctx, pE, pN, biome.cliffLeft, zoom, mode, state.theme);
-        if (tx === 0) drawBorderCliff(ctx, pN, pW, biome.cliffRight, zoom, mode, state.theme);
-      } else {
-        if (tx === 0) drawBorderCliff(ctx, pN, pW, biome.cliffLeft, zoom, mode, state.theme);
-        if (ty === mh - 1) drawBorderCliff(ctx, pW, pS, biome.cliffRight, zoom, mode, state.theme);
+      if (!topDown) {
+        if (mRot === 0) {
+          if (ty === mh - 1) drawBorderCliff(ctx, pW, pS, biome.cliffLeft, zoom, mode, state.theme);
+          if (tx === mw - 1) drawBorderCliff(ctx, pS, pE, biome.cliffRight, zoom, mode, state.theme);
+        } else if (mRot === 1) {
+          if (tx === mw - 1) drawBorderCliff(ctx, pS, pE, biome.cliffLeft, zoom, mode, state.theme);
+          if (ty === 0) drawBorderCliff(ctx, pE, pN, biome.cliffRight, zoom, mode, state.theme);
+        } else if (mRot === 2) {
+          if (ty === 0) drawBorderCliff(ctx, pE, pN, biome.cliffLeft, zoom, mode, state.theme);
+          if (tx === 0) drawBorderCliff(ctx, pN, pW, biome.cliffRight, zoom, mode, state.theme);
+        } else {
+          if (tx === 0) drawBorderCliff(ctx, pN, pW, biome.cliffLeft, zoom, mode, state.theme);
+          if (ty === mh - 1) drawBorderCliff(ctx, pW, pS, biome.cliffRight, zoom, mode, state.theme);
+        }
       }
 
       if (tile.owned) {
@@ -749,6 +760,28 @@ function drawTileTerrain(
     }
   }
 
+  if (isTopDownView() && tile.terrain !== 'water') {
+    if (tile.elevation > 1) {
+      fillQuad(ctx, pN, pE, pS, pW, `rgba(255, 250, 224, ${Math.min(0.16, (tile.elevation - 1) * 0.035)})`, 0.1);
+    } else if (tile.elevation === 0) {
+      fillQuad(ctx, pN, pE, pS, pW, 'rgba(12, 28, 36, 0.10)', 0.1);
+    }
+    const elevEdges: Array<[number, number, { sx: number; sy: number }, { sx: number; sy: number }]> = [
+      [0, -1, pN, pE],
+      [1, 0, pE, pS],
+      [0, 1, pS, pW],
+      [-1, 0, pW, pN],
+    ];
+    ctx.strokeStyle = 'rgba(10, 26, 20, 0.28)';
+    ctx.lineWidth = Math.max(1.2, 2 * zoom);
+    for (const [dx, dy, a, b] of elevEdges) {
+      const nb = getTile(state, tile.x + dx, tile.y + dy);
+      if (nb && nb.elevation < tile.elevation) {
+        strokeEdge(ctx, a, b);
+      }
+    }
+  }
+
   if (tile.terrain === 'water') {
     ctx.save();
     const edges: Array<[number, number, { sx: number; sy: number }, { sx: number; sy: number }]> = [
@@ -858,7 +891,9 @@ function drawTileTerrain(
       if (!any) {
         ctx.fillStyle = stroke;
         ctx.beginPath();
-        ctx.ellipse(cx, cy, width * 0.62, width * 0.34, 0, 0, Math.PI * 2);
+        const ry = isTopDownView() ? width * 0.52 : width * 0.34;
+        const rx = isTopDownView() ? width * 0.52 : width * 0.62;
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
         ctx.fill();
       }
     };
@@ -1036,29 +1071,31 @@ function drawIsoBridge(
   ctx.closePath();
   ctx.fill();
 
-  // Dynamic isometric extruded skirts (draw the 2 screen-front edges regardless of mapRotation)
-  const skirtEdges: Array<[number, number, number]> = [];
-  for (const [a, b] of [
-    [0, 1],
-    [1, 2],
-    [2, 3],
-    [3, 0],
-  ] as const) {
-    const midSy = (top[a].sy + top[b].sy) * 0.5;
-    if (midSy >= centerSy) skirtEdges.push([a, b, midSy]);
-  }
-  skirtEdges.sort((p, q) => p[2] - q[2]);
-  for (const [a, b] of skirtEdges) {
-    const midSx = (top[a].sx + top[b].sx) * 0.5;
-    const isRight = midSx >= centerSx;
-    ctx.fillStyle = isRight ? (isStone ? '#6e6454' : isWalk ? '#414a50' : '#523318') : sideCol;
-    ctx.beginPath();
-    ctx.moveTo(top[a].sx, top[a].sy);
-    ctx.lineTo(top[b].sx, top[b].sy);
-    ctx.lineTo(bot[b].sx, bot[b].sy);
-    ctx.lineTo(bot[a].sx, bot[a].sy);
-    ctx.closePath();
-    ctx.fill();
+  if (!isTopDownView()) {
+    // Dynamic isometric extruded skirts (draw the 2 screen-front edges regardless of mapRotation)
+    const skirtEdges: Array<[number, number, number]> = [];
+    for (const [a, b] of [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [3, 0],
+    ] as const) {
+      const midSy = (top[a].sy + top[b].sy) * 0.5;
+      if (midSy >= centerSy) skirtEdges.push([a, b, midSy]);
+    }
+    skirtEdges.sort((p, q) => p[2] - q[2]);
+    for (const [a, b] of skirtEdges) {
+      const midSx = (top[a].sx + top[b].sx) * 0.5;
+      const isRight = midSx >= centerSx;
+      ctx.fillStyle = isRight ? (isStone ? '#6e6454' : isWalk ? '#414a50' : '#523318') : sideCol;
+      ctx.beginPath();
+      ctx.moveTo(top[a].sx, top[a].sy);
+      ctx.lineTo(top[b].sx, top[b].sy);
+      ctx.lineTo(bot[b].sx, bot[b].sy);
+      ctx.lineTo(bot[a].sx, bot[a].sy);
+      ctx.closePath();
+      ctx.fill();
+    }
   }
 
   ctx.fillStyle = sideCol;
@@ -1539,13 +1576,14 @@ function drawFlag(
   mode: AssetMode,
   timeSec: number
 ): void {
+  const topDown = isTopDownView();
   ctx.fillStyle = '#f0efe8';
   ctx.beginPath();
-  ctx.ellipse(sx, sy, 4.4 * zoom, 2.4 * zoom, 0, 0, Math.PI * 2);
+  ctx.ellipse(sx, sy, 4.4 * zoom, (topDown ? 4.0 : 2.4) * zoom, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#18201b';
   ctx.beginPath();
-  ctx.ellipse(sx, sy, 3.2 * zoom, 1.7 * zoom, 0, 0, Math.PI * 2);
+  ctx.ellipse(sx, sy, 3.2 * zoom, (topDown ? 3.0 : 1.7) * zoom, 0, 0, Math.PI * 2);
   ctx.fill();
 
   if (mode === 'original' || mode === 'mixed') {
@@ -1567,7 +1605,7 @@ function drawFlag(
 
   const poleH = 31 * zoom;
   const wAng = state.windAngle + ((state.settings?.mapRotation || 0) * Math.PI) / 2;
-  const windDirX = Math.cos(wAng) - Math.sin(wAng) >= 0 ? 1 : -1;
+  const windDirX = (topDown ? Math.cos(wAng) : Math.cos(wAng) - Math.sin(wAng)) >= 0 ? 1 : -1;
   ctx.strokeStyle = 'rgba(0,0,0,0.22)';
   ctx.lineWidth = Math.max(1.5, 2 * zoom);
   ctx.beginPath();
@@ -1634,7 +1672,7 @@ function drawTeeMarkers(ctx: CanvasRenderingContext2D, hole: Hole, sx: number, s
   // Subtle freshly-cut tee pad highlight
   ctx.fillStyle = 'rgba(195, 245, 145, 0.14)';
   ctx.beginPath();
-  ctx.ellipse(sx, sy, 15 * zoom, 7.6 * zoom, 0, 0, Math.PI * 2);
+  ctx.ellipse(sx, sy, 15 * zoom, (isTopDownView() ? 11.5 : 7.6) * zoom, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
   ctx.lineWidth = Math.max(1, 1.2 * zoom);
@@ -2716,7 +2754,7 @@ function drawGolfer(
     g.state === 'visiting_amenity' ||
     (g.state === 'resting' && g.stateTimer <= 0);
   const rotAng = g.facing + ((state.settings.mapRotation || 0) * Math.PI) / 2;
-  const dir = Math.cos(rotAng) - Math.sin(rotAng) >= 0 ? 1 : -1;
+  const dir = (isTopDownView() ? Math.cos(rotAng) : Math.cos(rotAng) - Math.sin(rotAng)) >= 0 ? 1 : -1;
   const showMid = zoom >= 0.68;
   const showFine = zoom >= 1.05;
   const tod = state.economy.timeOfDay;
@@ -3299,7 +3337,7 @@ function drawStaff(
   const dist = Math.hypot(s.targetX - s.x, s.targetY - s.y);
   const moving = dist > 0.42;
   const facingAng = Math.hypot(dx, dy) > 0.01 ? Math.atan2(dy, dx) + ((state.settings.mapRotation || 0) * Math.PI) / 2 : 0;
-  const dir = Math.cos(facingAng) - Math.sin(facingAng) >= 0 ? 1 : -1;
+  const dir = (isTopDownView() ? Math.cos(facingAng) : Math.cos(facingAng) - Math.sin(facingAng)) >= 0 ? 1 : -1;
   const phase = (s.animPhase || 0) * 6.5;
   const stride = moving ? Math.sin(phase) * 3.8 * zoom : 0;
   const bob = moving ? Math.abs(Math.sin(phase)) * 1.9 * zoom : 0;
@@ -3851,9 +3889,11 @@ function drawBall(
   h: number,
   mode: AssetMode
 ): void {
+  const topDown = isTopDownView();
   const groundE = getInterpolatedElevation(state, ball.x, ball.y);
   const gPos = gridToScreen(ball.x, ball.y, groundE, cam, w, h);
-  const bPos = gridToScreen(ball.x, ball.y, groundE + ball.z * 2.2, cam, w, h);
+  const bPosRaw = gridToScreen(ball.x, ball.y, groundE + ball.z * 2.2, cam, w, h);
+  const bPos = topDown ? { sx: gPos.sx, sy: gPos.sy - ball.z * 5.2 * cam.zoom } : bPosRaw;
 
   if (ball.trail.length > 1) {
     ctx.save();
@@ -3863,8 +3903,10 @@ function drawBall(
       const p1 = ball.trail[i];
       const e0 = getInterpolatedElevation(state, p0.x, p0.y);
       const e1 = getInterpolatedElevation(state, p1.x, p1.y);
-      const s0 = gridToScreen(p0.x, p0.y, e0 + p0.z * 2.2, cam, w, h);
-      const s1 = gridToScreen(p1.x, p1.y, e1 + p1.z * 2.2, cam, w, h);
+      const s0g = gridToScreen(p0.x, p0.y, e0 + (topDown ? 0 : p0.z * 2.2), cam, w, h);
+      const s1g = gridToScreen(p1.x, p1.y, e1 + (topDown ? 0 : p1.z * 2.2), cam, w, h);
+      const s0 = topDown ? { sx: s0g.sx, sy: s0g.sy - p0.z * 5.2 * cam.zoom } : s0g;
+      const s1 = topDown ? { sx: s1g.sx, sy: s1g.sy - p1.z * 5.2 * cam.zoom } : s1g;
       const alpha = (i / ball.trail.length) * (ball.isPlayerBall ? 0.92 : 0.68);
       ctx.strokeStyle = ball.isPlayerBall
         ? `rgba(255, 232, 95, ${alpha})`
@@ -3882,10 +3924,16 @@ function drawBall(
 
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.beginPath();
-  ctx.ellipse(gPos.sx, gPos.sy, 3.2 * cam.zoom, 1.7 * cam.zoom, 0, 0, Math.PI * 2);
+  if (topDown) {
+    const shOff = ball.z * 4.5 * cam.zoom;
+    ctx.ellipse(gPos.sx + shOff, gPos.sy + shOff, 3.0 * cam.zoom, 3.0 * cam.zoom, 0, 0, Math.PI * 2);
+  } else {
+    ctx.ellipse(gPos.sx, gPos.sy, 3.2 * cam.zoom, 1.7 * cam.zoom, 0, 0, Math.PI * 2);
+  }
   ctx.fill();
 
-  const r = Math.max(2.6, (ball.isPlayerBall ? 4.2 : 3.0) * cam.zoom);
+  const baseR = Math.max(2.6, (ball.isPlayerBall ? 4.2 : 3.0) * cam.zoom);
+  const r = topDown ? baseR * (1 + Math.min(0.65, (ball.z || 0) * 0.14)) : baseR;
   ctx.fillStyle = '#ffffff';
   ctx.strokeStyle = ball.isPlayerBall ? '#f7b801' : '#333';
   ctx.lineWidth = 1.1;
@@ -3926,23 +3974,24 @@ function drawSelectionOverlay(
     ctx.fill();
     ctx.stroke();
   } else if (s) {
+    const topDown = isTopDownView();
     const elev = getInterpolatedElevation(state, s.x, s.y);
     const pos = gridToScreen(s.x, s.y, elev, cam, w, h);
     const r = Math.max(12, 17 * cam.zoom);
     ctx.beginPath();
-    ctx.ellipse(pos.sx, pos.sy, r, r * 0.48, 0, 0, Math.PI * 2);
+    ctx.ellipse(pos.sx, pos.sy, r, topDown ? r : r * 0.48, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     if (typeof s.patrolX === 'number' && typeof s.patrolY === 'number') {
       const zElev = getInterpolatedElevation(state, s.patrolX, s.patrolY);
       const zPos = gridToScreen(s.patrolX, s.patrolY, zElev, cam, w, h);
-      const rad = (s.patrolRadius ?? 7) * 32 * cam.zoom;
+      const rad = (s.patrolRadius ?? 7) * (topDown ? TOPDOWN_TILE : 32) * cam.zoom;
       ctx.strokeStyle = '#6ce89c';
       ctx.fillStyle = 'rgba(70, 220, 126, 0.1)';
       ctx.setLineDash([7, 5]);
       ctx.beginPath();
-      ctx.ellipse(zPos.sx, zPos.sy, rad, rad * 0.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(zPos.sx, zPos.sy, rad, topDown ? rad : rad * 0.5, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.setLineDash([]);
@@ -4256,6 +4305,7 @@ function drawPlayModeOverlay(
         ? 'rgba(255, 178, 102, 0.94)'
         : 'rgba(255, 224, 96, 0.94)';
 
+    const topDown = isTopDownView();
     const segs = 26;
     ctx.save();
     if (!club.isPutter) {
@@ -4288,9 +4338,12 @@ function drawPlayModeOverlay(
         const wy = pm.ballY + phys.uy * (phys.carryDist * t) + phys.ry * lat;
         const wz = 4 * t * (1 - t) * phys.peakZ;
         const ge = getInterpolatedElevation(state, wx, wy);
-        const sp = gridToScreen(wx, wy, ge + wz * 1.5, cam, w, h);
-        if (i === 0) ctx.moveTo(sp.sx, sp.sy);
-        else ctx.lineTo(sp.sx, sp.sy);
+        const sp = topDown
+          ? gridToScreen(wx, wy, ge, cam, w, h)
+          : gridToScreen(wx, wy, ge + wz * 1.5, cam, w, h);
+        const syAdj = topDown ? sp.sy - wz * 5.2 * cam.zoom : sp.sy;
+        if (i === 0) ctx.moveTo(sp.sx, syAdj);
+        else ctx.lineTo(sp.sx, syAdj);
       }
       ctx.stroke();
 
@@ -4308,7 +4361,7 @@ function drawPlayModeOverlay(
       ctx.strokeStyle = arcColor;
       ctx.lineWidth = 1.6 * cam.zoom;
       ctx.beginPath();
-      ctx.ellipse(cPos.sx, cPos.sy, 4.5 * cam.zoom, 2.3 * cam.zoom, 0, 0, Math.PI * 2);
+      ctx.ellipse(cPos.sx, cPos.sy, 4.5 * cam.zoom, (topDown ? 4.5 : 2.3) * cam.zoom, 0, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.strokeStyle = arcColor;
@@ -4334,19 +4387,21 @@ function drawPlayModeOverlay(
     const accMult = Math.max(0.35, 1.18 - scaleSkillWithSoftCap(state.playerProfile.skills.accuracy) * 0.06);
     const spreadRad = Math.max(0.28, (1.02 - club.accuracy) * Math.max(1.5, dist) * 0.62 * accMult);
     const pulse = 1 + Math.sin(timeSec * 5) * 0.08;
+    const spreadRx = spreadRad * (topDown ? TOPDOWN_TILE * 0.65 : 26) * cam.zoom;
+    const spreadRy = spreadRad * (topDown ? TOPDOWN_TILE * 0.65 : 13) * cam.zoom;
     ctx.save();
     ctx.fillStyle = 'rgba(255, 217, 74, 0.18)';
     ctx.strokeStyle = 'rgba(255, 226, 98, 0.95)';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.ellipse(aPos.sx, aPos.sy, spreadRad * 26 * cam.zoom * pulse, spreadRad * 13 * cam.zoom * pulse, 0, 0, Math.PI * 2);
+    ctx.ellipse(aPos.sx, aPos.sy, spreadRx * pulse, spreadRy * pulse, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.ellipse(aPos.sx, aPos.sy, spreadRad * 13 * cam.zoom, spreadRad * 6.5 * cam.zoom, 0, 0, Math.PI * 2);
+    ctx.ellipse(aPos.sx, aPos.sy, spreadRx * 0.5, spreadRy * 0.5, 0, 0, Math.PI * 2);
     ctx.stroke();
 
     // Precision crosshair ticks on target reticle
@@ -4404,8 +4459,9 @@ function drawWindWisps(
   const rotOffset = ((state.settings.mapRotation || 0) * Math.PI) / 2;
   const gx = Math.cos(angle + rotOffset);
   const gy = Math.sin(angle + rotOffset);
-  const ix = gx - gy;
-  const iy = (gx + gy) * 0.5;
+  const topDown = isTopDownView();
+  const ix = topDown ? gx : gx - gy;
+  const iy = topDown ? gy : (gx + gy) * 0.5;
   const ilen = Math.hypot(ix, iy) || 1;
   const wx = ix / ilen;
   const wy = iy / ilen;
@@ -4808,10 +4864,10 @@ export function renderMinimapCanvas(
     ctx.fillRect(g.x * cw - 1, g.y * ch - 1, 2.2, 2.2);
   }
 
-  const center = screenToGrid(viewportW / 2, viewportH / 2, cam, viewportW, viewportH);
+  const center = screenToGrid(viewportW / 2, viewportH / 2, cam, viewportW, viewportH, state);
   const cx = Math.max(0, Math.min(state.mapWidth, center.gx)) * cw;
   const cy = Math.max(0, Math.min(state.mapHeight, center.gy)) * ch;
-  const box = Math.max(10, 22 / cam.zoom);
+  const box = Math.max(10, (isTopDownView() ? 18 : 22) / cam.zoom);
   ctx.strokeStyle = '#ffe57f';
   ctx.lineWidth = 1.4;
   ctx.strokeRect(cx - box, cy - box, box * 2, box * 2);

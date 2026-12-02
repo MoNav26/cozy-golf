@@ -444,6 +444,7 @@ export interface EconomyState {
 }
 
 export type UiTheme = 'dark' | 'dark_blue' | 'light' | 'light_green';
+export type CameraViewMode = 'iso' | 'topdown';
 
 export interface SettingsState {
   assetMode: AssetMode;
@@ -460,6 +461,7 @@ export interface SettingsState {
   simSpeed: 0 | 1 | 2 | 3;
   lastSimSpeed: 1 | 2 | 3;
   mapRotation: 0 | 1 | 2 | 3;
+  cameraView?: CameraViewMode;
   uiTheme?: UiTheme;
   dockPinned?: boolean;
 }

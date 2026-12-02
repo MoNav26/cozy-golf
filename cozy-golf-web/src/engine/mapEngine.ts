@@ -1230,6 +1230,7 @@ export function createInitialGameState(
       simSpeed: 1,
       lastSimSpeed: 1,
       mapRotation: 0,
+      cameraView: 'iso',
     },
     selectedTool: 'select',
     selectedCategory: 'terrain',
@@ -1852,6 +1853,7 @@ export function deserializeState(raw: string): GameState | null {
     state.settings.lastSimSpeed = lastSpd === 1 || lastSpd === 2 || lastSpd === 3 ? lastSpd : 1;
     const mRot = Number(state.settings.mapRotation);
     state.settings.mapRotation = mRot === 0 || mRot === 1 || mRot === 2 || mRot === 3 ? mRot : 0;
+    state.settings.cameraView = state.settings.cameraView === 'topdown' ? 'topdown' : 'iso';
     state.settings.showGrid = Boolean(state.settings.showGrid);
     state.settings.showHoleLines = state.settings.showHoleLines !== false;
     state.settings.showBubbles = state.settings.showBubbles !== false;

@@ -54,11 +54,11 @@ export const SVG_ICONS: Record<string, string> = {
 
 export function windCompassSvg(angleRad: number): string {
   const deg = Math.round((angleRad * 180) / Math.PI) + 90;
-  return `<svg width="24" height="24" viewBox="0 0 24 24" style="flex-shrink:0">
-    <circle cx="12" cy="12" r="10" fill="rgba(0,0,0,0.35)" stroke="rgba(240,207,107,0.5)" stroke-width="1.3"/>
-    <g transform="rotate(${deg} 12 12)">
-      <path d="M12 5l4 7H8l4-7z" fill="#f0cf6b"/>
-      <path d="M12 19l-2.5-7h5L12 19z" fill="rgba(255,255,255,0.4)"/>
+  return `<svg class="wind-compass-svg" viewBox="0 0 24 24" aria-hidden="true">
+    <circle class="wind-compass-ring" cx="12" cy="12" r="10" fill="rgba(0,0,0,0.35)" stroke="rgba(240,207,107,0.5)" stroke-width="1.3"/>
+    <g class="wind-compass-needle" transform="rotate(${deg} 12 12)">
+      <path class="wind-compass-tip" d="M12 5l4 7H8l4-7z" fill="#f0cf6b"/>
+      <path class="wind-compass-tail" d="M12 19l-2.5-7h5L12 19z" fill="rgba(255,255,255,0.4)"/>
     </g>
   </svg>`;
 }

@@ -280,12 +280,22 @@ const toastRoot = document.getElementById('toast-root')!;
 
 originalAssets.loadAll();
 
+function syncTopBarMetrics(): void {
+  const bar = hudRoot.querySelector('.top-bar') as HTMLElement | null;
+  if (!bar) return;
+  const rect = bar.getBoundingClientRect();
+  if (rect.height > 0) {
+    appEl.style.setProperty('--top-bar-bottom', `${Math.ceil(rect.bottom + 6)}px`);
+  }
+}
+
 function resizeCanvas(): void {
   const dpr = Math.min(window.devicePixelRatio || 1, isCoarseDevice() ? 1.5 : 2);
   canvas.width = Math.floor(window.innerWidth * dpr);
   canvas.height = Math.floor(window.innerHeight * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   needsModalBgRender = true;
+  syncTopBarMetrics();
 }
 window.addEventListener('resize', resizeCanvas);
 window.addEventListener('orientationchange', resizeCanvas);
@@ -325,6 +335,13 @@ function windDirLabel(rad: number): string {
   const dirs = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
   const idx = Math.round((((rad % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI / 4)) % 8;
   return dirs[idx];
+}
+
+function getScreenWindAngle(windAngle: number, mapRotation: number): number {
+  const rotAngle = windAngle + ((mapRotation || 0) * Math.PI) / 2;
+  const gx = Math.cos(rotAngle);
+  const gy = Math.sin(rotAngle);
+  return Math.atan2((gx + gy) * 0.5, gx - gy);
 }
 
 function getBgmMood(): BgmMood {
@@ -1521,11 +1538,20 @@ function renderHud(): void {
   lastNewsKey = '';
   lastScKey = '';
   lastLbKey = '';
+  lastWindDialKey = '';
   const mode = resolveVisualMode(state);
   appEl.setAttribute('data-mode', mode);
   syncUiTheme();
   lastRenderedPlayPhase = state.playMode.active ? state.playMode.phase : '';
   lastRenderedPlayIdx = state.playMode.active ? state.playMode.currentIdx : -1;
+
+  const initTotalPar = state.holes.reduce((a, h) => a + h.ratings.par, 0);
+  const initCap = getMaxGolferCapacity(state);
+  const initTod = state.economy.timeOfDay;
+  const initTodDotCls = initTod > 0.85 ? 'tod-dot night' : initTod > 0.65 ? 'tod-dot dusk' : 'tod-dot';
+  const initWindRad = getScreenWindAngle(state.windAngle, state.settings.mapRotation || 0);
+  const spNow = state.playerProfile.skillPoints;
+  const lvlNow = state.playerProfile.level;
 
   const topBar = `
     <div class="top-bar">
@@ -1537,40 +1563,40 @@ function renderHud(): void {
       <div class="stats-strip">
         <div class="stat-chip" title="Resort Funds">
           ${SVG_ICONS.coins}
-          <span class="val cash" id="stat-cash">$0</span>
+          <span class="val cash" id="stat-cash">$${Math.round(state.economy.cash).toLocaleString()}</span>
         </div>
         <div class="stat-chip" title="Course Star Rating">
           ${SVG_ICONS.star}
-          <span class="val gold" id="stat-rating">2.5★</span>
+          <span class="val gold" id="stat-rating">${state.economy.courseRating.toFixed(1)}★</span>
         </div>
         <div class="stat-chip" title="Holes & Total Par">
           ${SVG_ICONS.course}
-          <span class="val" id="stat-course">3H P11</span>
+          <span class="val" id="stat-course">${state.holes.length}H P${initTotalPar}</span>
         </div>
         <div class="stat-chip" title="Active Golfers / Capacity">
           ${SVG_ICONS.golfers}
-          <span class="val" id="stat-golfers">0/20</span>
+          <span class="val" id="stat-golfers">${state.golfers.length}/${initCap}</span>
         </div>
         <div class="stat-chip" title="Day & Time of Day">
           ${SVG_ICONS.clock}
-          <span class="tod-dot" id="stat-tod-dot"></span>
-          <span class="val"><span id="stat-day">D1</span> <span id="stat-clock">7:40 AM</span></span>
+          <span class="${initTodDotCls}" id="stat-tod-dot"></span>
+          <span class="val"><span id="stat-day">D${state.economy.day}</span> <span id="stat-clock">${formatClock(initTod)}</span></span>
         </div>
-        <div class="stat-chip" title="Wind Speed & Direction">
-          <div id="stat-wind-dial">${windCompassSvg(state.windAngle + ((state.settings.mapRotation || 0) * Math.PI) / 2)}</div>
-          <span class="val" id="stat-wind">5 SE</span>
+        <div class="stat-chip stat-chip-wind" title="Wind Speed & Direction">
+          <div id="stat-wind-dial">${windCompassSvg(initWindRad)}</div>
+          <span class="val" id="stat-wind">${state.windSpeed} ${windDirLabel(initWindRad)}</span>
         </div>
       </div>
 
       <div class="controls-strip">
         ${
           state.playMode.active
-            ? `<button class="btn sq-btn ${state.playerProfile.skillPoints > 0 ? 'btn-skill-ready' : ''}" data-action="open-modal" data-val="skills" title="Pro Golfer Skills (Lvl ${state.playerProfile.level})">${SVG_ICONS.golfer}<span class="sq-badge ${state.playerProfile.skillPoints > 0 ? 'badge-green' : ''}">${state.playerProfile.skillPoints > 0 ? `+${state.playerProfile.skillPoints}` : `L${state.playerProfile.level}`}</span></button><button class="btn sq-btn btn-danger" data-action="exit-play" title="Exit Play Mode">${SVG_ICONS.close}</button>`
+            ? `<button class="btn sq-btn ${spNow > 0 ? 'btn-skill-ready' : ''}" id="btn-top-skills" data-action="open-modal" data-val="skills" title="Pro Golfer Skills (${escapeHtml(state.playerProfile.name)} • Lvl ${lvlNow}${spNow > 0 ? ` • ${spNow} Skill Pts!` : ''})">${SVG_ICONS.golfer}<span class="sq-badge ${spNow > 0 ? 'badge-green' : ''}" id="badge-top-skills">${spNow > 0 ? `+${spNow}` : `L${lvlNow}`}</span></button><button class="btn sq-btn btn-danger" data-action="exit-play" title="Exit Play Mode">${SVG_ICONS.close}</button>`
             : `
           <button class="btn sq-btn speed-btn" data-action="cycle-speed" title="Simulation Speed (Space to Pause)">${state.settings.simSpeed === 0 ? '0×' : `${state.settings.simSpeed}×`}</button><button class="btn sq-btn pause-btn ${state.settings.simSpeed === 0 ? 'btn-gold' : ''}" data-action="toggle-pause" title="${state.settings.simSpeed === 0 ? 'Resume Simulation' : 'Pause Simulation'}">${state.settings.simSpeed === 0 ? SVG_ICONS.play : SVG_ICONS.pause}</button>
           <button class="btn sq-btn btn-primary" data-action="play-course" title="Play Your Course">${SVG_ICONS.play}</button>
-          <button class="btn sq-btn ${state.playerProfile.skillPoints > 0 ? 'btn-skill-ready' : ''}" data-action="open-modal" data-val="skills" title="Pro Golfer Skills (${escapeHtml(state.playerProfile.name)} • Lvl ${state.playerProfile.level}${state.playerProfile.skillPoints > 0 ? ` • ${state.playerProfile.skillPoints} Skill Pts!` : ''})">
-            ${SVG_ICONS.golfer}<span class="sq-badge ${state.playerProfile.skillPoints > 0 ? 'badge-green' : ''}">${state.playerProfile.skillPoints > 0 ? `+${state.playerProfile.skillPoints}` : `L${state.playerProfile.level}`}</span>
+          <button class="btn sq-btn ${spNow > 0 ? 'btn-skill-ready' : ''}" id="btn-top-skills" data-action="open-modal" data-val="skills" title="Pro Golfer Skills (${escapeHtml(state.playerProfile.name)} • Lvl ${lvlNow}${spNow > 0 ? ` • ${spNow} Skill Pts!` : ''})">
+            ${SVG_ICONS.golfer}<span class="sq-badge ${spNow > 0 ? 'badge-green' : ''}" id="badge-top-skills">${spNow > 0 ? `+${spNow}` : `L${lvlNow}`}</span>
           </button>
           <button class="btn sq-btn btn-gold" data-action="open-modal" data-val="tournaments" title="Championship Tournaments">${SVG_ICONS.trophy}</button>
           <button class="btn sq-btn" data-action="open-modal" data-val="resort" title="Resort Finances, Land & Staff">${SVG_ICONS.resort}</button>
@@ -1959,6 +1985,8 @@ function renderHud(): void {
 
   updateHudTick();
   syncDockOpenDom();
+  syncTopBarMetrics();
+  requestAnimationFrame(() => syncTopBarMetrics());
   const dockShell = hudRoot.querySelector('.bottom-dock-shell') as HTMLElement | null;
   if (dockShell) {
     dockShell.addEventListener('pointerleave', (ev) => {
@@ -2159,18 +2187,47 @@ function updateHudTick(): void {
     dirtyDot.classList.toggle('active', Boolean(window.__cozyGolfDirty));
   }
 
+  const undoDisabledNow = !canUndo();
+  const redoDisabledNow = !canRedo();
   const undoBtn = document.getElementById('btn-dock-undo') as HTMLButtonElement | null;
-  if (undoBtn) undoBtn.disabled = !canUndo();
+  if (undoBtn) undoBtn.disabled = undoDisabledNow;
   const redoBtn = document.getElementById('btn-dock-redo') as HTMLButtonElement | null;
-  if (redoBtn) redoBtn.disabled = !canRedo();
+  if (redoBtn) redoBtn.disabled = redoDisabledNow;
+  document.querySelectorAll<HTMLButtonElement>('.dock-history-btn[data-action="undo"]').forEach((btn) => {
+    btn.disabled = undoDisabledNow;
+  });
+  document.querySelectorAll<HTMLButtonElement>('.dock-history-btn[data-action="redo"]').forEach((btn) => {
+    btn.disabled = redoDisabledNow;
+  });
 
-  const windRad = state.windAngle + ((state.settings.mapRotation || 0) * Math.PI) / 2;
+  const sp = state.playerProfile.skillPoints;
+  const lvl = state.playerProfile.level;
+  const skillBtn = document.getElementById('btn-top-skills') as HTMLButtonElement | null;
+  if (skillBtn) {
+    skillBtn.classList.toggle('btn-skill-ready', sp > 0);
+    const nextTitle = `Pro Golfer Skills (${state.playerProfile.name} • Lvl ${lvl}${sp > 0 ? ` • ${sp} Skill Pts!` : ''})`;
+    if (skillBtn.title !== nextTitle) skillBtn.title = nextTitle;
+  }
+  const skillBadge = document.getElementById('badge-top-skills');
+  if (skillBadge) {
+    skillBadge.classList.toggle('badge-green', sp > 0);
+    const badgeTxt = sp > 0 ? `+${sp}` : `L${lvl}`;
+    if (skillBadge.textContent !== badgeTxt) skillBadge.textContent = badgeTxt;
+  }
+
+  const windRad = getScreenWindAngle(state.windAngle, state.settings.mapRotation || 0);
   setText('stat-wind', `${state.windSpeed} ${windDirLabel(windRad)}`);
   const windDialKey = `${windRad.toFixed(3)}`;
   if (windDialKey !== lastWindDialKey) {
     const dial = document.getElementById('stat-wind-dial');
     if (dial) {
-      dial.innerHTML = windCompassSvg(windRad);
+      const needle = dial.querySelector('.wind-compass-needle');
+      if (needle) {
+        const deg = Math.round((windRad * 180) / Math.PI) + 90;
+        needle.setAttribute('transform', `rotate(${deg} 12 12)`);
+      } else {
+        dial.innerHTML = windCompassSvg(windRad);
+      }
       lastWindDialKey = windDialKey;
     }
   }
@@ -2236,8 +2293,24 @@ function updateHudTick(): void {
     return;
   }
 
-  // Live tool & staff dock affordability updates
+  // Live tool, selection card & staff dock affordability updates
   const cashNow = state.economy.cash;
+  document.querySelectorAll<HTMLButtonElement>('.selection-card [data-action="upgrade-building"]').forEach((btn) => {
+    const b = state.buildings.find((x) => x.id === btn.dataset.val);
+    if (!b) return;
+    const lv = b.level || 1;
+    const ok = lv < 6 && cashNow >= getBuildingUpgradeCost(b.type, lv);
+    btn.disabled = !ok;
+    btn.classList.toggle('btn-primary', ok);
+  });
+  document.querySelectorAll<HTMLButtonElement>('.selection-card [data-action="upgrade-staff"]').forEach((btn) => {
+    const st = state.staff.find((x) => x.id === btn.dataset.val);
+    if (!st) return;
+    const lv = st.level || 1;
+    const ok = lv < 5 && cashNow >= getStaffUpgradeCost(st.role, lv);
+    btn.disabled = !ok;
+    btn.classList.toggle('btn-primary', ok);
+  });
   document.querySelectorAll<HTMLElement>('.tool-btn[data-tool-hover]').forEach((btn) => {
     const tid = btn.dataset.toolHover as ToolId | undefined;
     if (!tid) return;
@@ -2274,7 +2347,10 @@ function updateHudTick(): void {
     const editingHoleInput = Boolean(activeEl && activeEl.id === 'hole-rename-input' && holeList.contains(activeEl));
     if (!editingHoleInput) {
       const holeKey = `${holeSortMode}|${renamingHoleId || ''}|${Array.from(expandedHoleIds).join(',')}|${state.holes
-        .map((h) => `${h.id}:${h.number}:${h.name}:${h.ratings.par}:${h.ratings.overall.toFixed(1)}:${h.playsToday}`)
+        .map(
+          (h) =>
+            `${h.id}:${h.number}:${h.name}:${h.ratings.par}:${h.ratings.yards}:${h.ratings.overall.toFixed(1)}:${h.ratings.lengthScore}:${h.ratings.difficulty}:${h.ratings.imagination}:${h.ratings.beauty}:${h.ratings.archetypeLabel}:${h.playsToday}:${h.totalStrokes}:${h.isSignature ? 1 : 0}`
+        )
         .join(';')}`;
       if (holeKey !== lastHoleListKey || holeList.innerHTML === '') {
         lastHoleListKey = holeKey;

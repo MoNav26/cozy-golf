@@ -6,6 +6,7 @@ import { addNews, getDailyUpkeepBreakdown, getMaxGolferCapacity, getTile } from 
 import { vfxEngine } from './vfxEngine';
 
 let spawnAccumulator = 0;
+let windShiftAccum = 0;
 
 export function scaleSkillWithSoftCap(val: number, cap = 10): number {
   const n = Math.max(1, Number(val) || 1);
@@ -646,6 +647,23 @@ function stepBalls(state: GameState, dt: number): void {
 
 function stepDayAndEconomy(state: GameState, dt: number): void {
   state.economy.timeOfDay += dt / 110;
+
+  if (
+    state.windSpeed > 0 &&
+    !state.balls.some((b) => b.isPlayerBall && (b.phase === 'flight' || b.phase === 'rolling'))
+  ) {
+    windShiftAccum += dt;
+    if (windShiftAccum >= 14) {
+      windShiftAccum = 0;
+      state.windAngle = (state.windAngle + (Math.random() - 0.5) * 0.34 + Math.PI * 2) % (Math.PI * 2);
+      if (Math.random() < 0.45) {
+        const baseWind = state.theme === 'links' ? 9 : state.theme === 'tropical' ? 7 : 4;
+        const bias = state.windSpeed > baseWind + 2 ? -0.35 : state.windSpeed < baseWind - 2 ? 0.35 : 0;
+        const delta = Math.random() < 0.5 + bias ? 1 : -1;
+        state.windSpeed = Math.max(1, Math.min(18, state.windSpeed + delta));
+      }
+    }
+  }
 
   if (state.holes.length > 0 && state.economy.timeOfDay < 0.85) {
     const cap = getMaxGolferCapacity(state);

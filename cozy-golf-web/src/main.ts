@@ -227,7 +227,7 @@ function applyUiTheme(next: UiTheme, rerenderSettings = false): void {
   syncUiTheme();
   audioEngine.playSfx(meta.isLight ? 'ui_toggle_on' : 'ui_toggle_off', state.settings);
   renderHud();
-  if (rerenderSettings && modal === 'settings') renderModal();
+  if (rerenderSettings && (modal === 'settings' || modal === 'welcome')) renderModal();
   showToast(`${meta.label} theme enabled.`);
 }
 
@@ -2786,6 +2786,207 @@ function renderSaveLoadModal(modeKind: 'save' | 'load'): string {
     </div>`;
 }
 
+function renderWelcomeBannerSvg(theme: UiTheme): string {
+  const palettes: Record<
+    UiTheme,
+    {
+      skyTop: string;
+      skyMid: string;
+      skyBot: string;
+      sunCore: string;
+      sunGlow: string;
+      cloud: string;
+      ridgeFar: string;
+      ridgeMid: string;
+      ground: string;
+      fairwayA: string;
+      fairwayB: string;
+      green: string;
+      greenRim: string;
+      bunker: string;
+      bunkerRim: string;
+      waterTop: string;
+      waterBot: string;
+      waterGlint: string;
+      clubWall: string;
+      clubRoof: string;
+      clubWin: string;
+      treeDark: string;
+      treeLight: string;
+      flag: string;
+      pole: string;
+    }
+  > = {
+    dark: {
+      skyTop: '#0d231b',
+      skyMid: '#1a4731',
+      skyBot: '#c79b52',
+      sunCore: '#fff0b8',
+      sunGlow: '#f2c166',
+      cloud: 'rgba(255,244,218,.14)',
+      ridgeFar: '#163928',
+      ridgeMid: '#1f4f34',
+      ground: '#163c27',
+      fairwayA: '#358e4c',
+      fairwayB: '#44a85c',
+      green: '#57c96d',
+      greenRim: '#2e7d42',
+      bunker: '#ebd6a0',
+      bunkerRim: '#c7aa6c',
+      waterTop: '#2f8fae',
+      waterBot: '#1c5e7a',
+      waterGlint: 'rgba(220,247,255,.35)',
+      clubWall: '#254e37',
+      clubRoof: '#153022',
+      clubWin: '#ffe08a',
+      treeDark: '#123320',
+      treeLight: '#28643f',
+      flag: '#f05a54',
+      pole: '#f4f8f4'
+    },
+    dark_blue: {
+      skyTop: '#091833',
+      skyMid: '#173b69',
+      skyBot: '#5ba2db',
+      sunCore: '#e6f4ff',
+      sunGlow: '#7ec4ff',
+      cloud: 'rgba(216,238,255,.16)',
+      ridgeFar: '#133154',
+      ridgeMid: '#1b486b',
+      ground: '#143852',
+      fairwayA: '#2c846f',
+      fairwayB: '#3a9d82',
+      green: '#4ec49a',
+      greenRim: '#256e5c',
+      bunker: '#dde5ee',
+      bunkerRim: '#9fb4ca',
+      waterTop: '#4aa9e8',
+      waterBot: '#2167a1',
+      waterGlint: 'rgba(224,244,255,.42)',
+      clubWall: '#214772',
+      clubRoof: '#122947',
+      clubWin: '#bfe4ff',
+      treeDark: '#112f48',
+      treeLight: '#245d6d',
+      flag: '#ff7f66',
+      pole: '#eef7ff'
+    },
+    light: {
+      skyTop: '#7ec1ff',
+      skyMid: '#bde2ff',
+      skyBot: '#eef8ff',
+      sunCore: '#fff9d6',
+      sunGlow: '#ffe08a',
+      cloud: 'rgba(255,255,255,.72)',
+      ridgeFar: '#8bc4db',
+      ridgeMid: '#6db99c',
+      ground: '#6ec485',
+      fairwayA: '#5bc872',
+      fairwayB: '#73da86',
+      green: '#82e692',
+      greenRim: '#4aa85f',
+      bunker: '#faefc8',
+      bunkerRim: '#dfca8f',
+      waterTop: '#6ec8f7',
+      waterBot: '#46a3db',
+      waterGlint: 'rgba(255,255,255,.68)',
+      clubWall: '#ffffff',
+      clubRoof: '#4d8bc9',
+      clubWin: '#9ed3ff',
+      treeDark: '#479c64',
+      treeLight: '#66bf7f',
+      flag: '#e8534a',
+      pole: '#ffffff'
+    },
+    light_green: {
+      skyTop: '#9be0b5',
+      skyMid: '#cef3db',
+      skyBot: '#f3fcf6',
+      sunCore: '#fff9d6',
+      sunGlow: '#ffe290',
+      cloud: 'rgba(255,255,255,.74)',
+      ridgeFar: '#8fd0a8',
+      ridgeMid: '#6ec28b',
+      ground: '#65bf7a',
+      fairwayA: '#55c46a',
+      fairwayB: '#6ed67f',
+      green: '#7fe38c',
+      greenRim: '#45a658',
+      bunker: '#faefc6',
+      bunkerRim: '#dcc68b',
+      waterTop: '#6bd1c9',
+      waterBot: '#43aaa3',
+      waterGlint: 'rgba(255,255,255,.68)',
+      clubWall: '#ffffff',
+      clubRoof: '#3d995c',
+      clubWin: '#a8ebbf',
+      treeDark: '#41965b',
+      treeLight: '#62ba78',
+      flag: '#e8534a',
+      pole: '#ffffff'
+    }
+  };
+  const p = palettes[theme];
+  return `<svg class="welcome-banner-svg" viewBox="0 0 680 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="wg-sky" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${p.skyTop}"/>
+        <stop offset="56%" stop-color="${p.skyMid}"/>
+        <stop offset="100%" stop-color="${p.skyBot}"/>
+      </linearGradient>
+      <radialGradient id="wg-sun" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="${p.sunCore}" stop-opacity=".95"/>
+        <stop offset="45%" stop-color="${p.sunGlow}" stop-opacity=".42"/>
+        <stop offset="100%" stop-color="${p.sunGlow}" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="wg-pond" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="${p.waterTop}"/>
+        <stop offset="100%" stop-color="${p.waterBot}"/>
+      </linearGradient>
+    </defs>
+    <rect width="680" height="220" fill="url(#wg-sky)"/>
+    <circle cx="516" cy="76" r="88" fill="url(#wg-sun)"/>
+    <circle cx="516" cy="76" r="24" fill="${p.sunCore}" opacity=".92"/>
+    <g fill="${p.cloud}">
+      <path d="M126 52c0-7 7-13 16-13 4 0 8 1 11 4 4-6 12-10 21-10 13 0 23 8 24 19 8 1 14 6 14 12 0 7-7 12-16 12h-56c-8 0-14-5-14-12 0-5 4-10 10-12z"/>
+      <path d="M366 40c0-6 6-10 13-10 3 0 6 1 9 3 4-5 10-8 17-8 10 0 19 7 20 15 6 1 11 5 11 10 0 6-6 10-13 10h-46c-7 0-11-4-11-10z"/>
+    </g>
+    <path d="M0 126 Q110 88 232 114 T472 104 T680 122 L680 220 L0 220 Z" fill="${p.ridgeFar}"/>
+    <path d="M0 144 Q158 112 328 136 T680 126 L680 220 L0 220 Z" fill="${p.ridgeMid}"/>
+    <g transform="translate(68,94)">
+      <rect x="8" y="20" width="76" height="26" rx="2" fill="${p.clubWall}"/>
+      <polygon points="2,21 46,5 90,21" fill="${p.clubRoof}"/>
+      <rect x="38" y="2" width="16" height="10" rx="1.5" fill="${p.clubWall}"/>
+      <polygon points="35,3 46,-5 57,3" fill="${p.clubRoof}"/>
+      <rect x="45" y="-10" width="2" height="6" fill="${p.pole}"/>
+      <rect x="16" y="26" width="9" height="10" rx="1" fill="${p.clubWin}"/>
+      <rect x="30" y="26" width="9" height="10" rx="1" fill="${p.clubWin}"/>
+      <rect x="44" y="27" width="8" height="19" rx="1" fill="${p.clubRoof}" opacity=".68"/>
+      <rect x="57" y="26" width="9" height="10" rx="1" fill="${p.clubWin}"/>
+      <rect x="70" y="26" width="8" height="10" rx="1" fill="${p.clubWin}"/>
+    </g>
+    <path d="M0 162 Q190 134 390 152 T680 144 L680 220 L0 220 Z" fill="${p.ground}"/>
+    <path d="M124 220 C168 184 246 156 346 156 C432 156 486 172 560 220 Z" fill="${p.fairwayA}"/>
+    <path d="M174 220 C214 190 272 168 346 168 C406 168 456 182 508 220 Z" fill="${p.fairwayB}" opacity=".85"/>
+    <ellipse cx="136" cy="202" rx="88" ry="26" fill="url(#wg-pond)"/>
+    <path d="M92 198h42 M138 206h34 M110 212h26" stroke="${p.waterGlint}" stroke-width="2" stroke-linecap="round"/>
+    <ellipse cx="446" cy="188" rx="34" ry="12" fill="${p.bunker}" stroke="${p.bunkerRim}" stroke-width="1.5"/>
+    <ellipse cx="526" cy="176" rx="76" ry="24" fill="${p.green}" stroke="${p.greenRim}" stroke-width="2"/>
+    <ellipse cx="524" cy="175" rx="4.5" ry="2" fill="${p.greenRim}"/>
+    <line x1="524" y1="124" x2="524" y2="175" stroke="${p.pole}" stroke-width="2.4" stroke-linecap="round"/>
+    <polygon class="welcome-flag" points="525,125 552,132 525,140" fill="${p.flag}"/>
+    <g>
+      <ellipse cx="34" cy="144" rx="16" ry="22" fill="${p.treeDark}"/>
+      <ellipse cx="48" cy="150" rx="14" ry="17" fill="${p.treeLight}"/>
+      <ellipse cx="182" cy="142" rx="12" ry="16" fill="${p.treeDark}"/>
+      <ellipse cx="195" cy="147" rx="10" ry="13" fill="${p.treeLight}"/>
+      <ellipse cx="628" cy="144" rx="18" ry="24" fill="${p.treeDark}"/>
+      <ellipse cx="648" cy="152" rx="15" ry="19" fill="${p.treeLight}"/>
+      <ellipse cx="604" cy="154" rx="11" ry="14" fill="${p.treeLight}"/>
+    </g>
+  </svg>`;
+}
+
 function renderModal(): void {
   const prevCard = modalRoot.querySelector('.modal-card') as HTMLElement | null;
   const preserveScroll = prevCard && modal === lastRenderedModal ? prevCard.scrollTop : 0;
@@ -2818,51 +3019,92 @@ function renderModal(): void {
   }
 
   if (modal === 'welcome') {
+    const activeTheme = normalizeUiTheme(state.settings.uiTheme);
+    const biomeName = BIOMES[state.theme]?.name || 'Parkland';
+    const hasSave = hasAnySave();
+    const tutorialDone = isTutorialDonePref();
     const shortcutsHtml = isCoarseDevice()
-      ? `<span><strong>Drag</strong> Pan</span>
-         <span><strong>Pinch</strong> Zoom</span>
-         <span><strong>2-Finger Tap</strong> Navigate</span>
-         <span><strong>Long-Press</strong> Paint</span>
-         <span><strong>Tap Tile / Menu</strong> Place &amp; Inspect</span>
-         <span><strong>Tap Meter</strong> Swing</span>`
-      : `<span><strong>WASD / Drag</strong> Pan</span>
-         <span><strong>Scroll</strong> Zoom</span>
-         <span><strong>R</strong> Rotate</span>
-         <span><strong>M</strong> Compass</span>
-         <span><strong>Ctrl+Z</strong> Undo</span>
-         <span><strong>Space</strong> Pause / Swing</span>`;
+      ? `<span class="welcome-shortcut-item"><kbd>Drag</kbd> Pan</span>
+         <span class="welcome-shortcut-item"><kbd>Pinch</kbd> Zoom</span>
+         <span class="welcome-shortcut-item"><kbd>2-Finger Tap</kbd> Navigate</span>
+         <span class="welcome-shortcut-item"><kbd>Long-Press</kbd> Paint</span>
+         <span class="welcome-shortcut-item"><kbd>Tap Meter</kbd> Swing</span>`
+      : `<span class="welcome-shortcut-item"><kbd>WASD / Drag</kbd> Pan</span>
+         <span class="welcome-shortcut-item"><kbd>Scroll</kbd> Zoom</span>
+         <span class="welcome-shortcut-item"><kbd>R</kbd> Rotate</span>
+         <span class="welcome-shortcut-item"><kbd>M</kbd> Compass</span>
+         <span class="welcome-shortcut-item"><kbd>Ctrl+Z</kbd> Undo</span>
+         <span class="welcome-shortcut-item"><kbd>Space</kbd> Pause / Swing</span>`;
+    const themeDotsHtml = UI_THEME_LIST.map(
+      (t) =>
+        `<button class="welcome-theme-dot ${activeTheme === t.id ? 'active' : ''}" data-action="set-ui-theme" data-val="${t.id}" data-swatch="${t.id}" title="${t.label} Theme" aria-label="${t.label} Theme"></button>`
+    ).join('');
     setModalHtml(`
       <div class="modal-backdrop">
-        <div class="modal-card welcome-hero" style="text-align:center;max-width:600px">
-          <div class="brand-crest" style="width:48px;height:48px;margin:0 auto 10px;font-size:24px">${SVG_ICONS.crest}</div>
-          <h2 style="margin:0 0 4px;font-size:28px;letter-spacing:.5px;color:var(--text-main)">Cozy Golf</h2>
-          <p style="margin:0 0 12px;color:var(--accent-gold);font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:1.6px">Portable Resort Designer &amp; Championship Sim</p>
-          <p style="margin:0 0 14px;color:var(--text-muted);font-size:13px;line-height:1.5">
-            Sculpt rolling fairways, craft signature holes, manage a thriving 5-star resort, step onto the tee yourself, and host championship tours — all in a single portable app.
-          </p>
-          <div class="welcome-grid">
-            <button class="btn btn-primary welcome-card-btn" data-action="close-modal">
-              <strong>${SVG_ICONS.crest} Continue Resort</strong>
-              <span>Resume building ${escapeHtml(state.courseName)} (${state.holes.length} holes).</span>
-            </button>
-            <button class="btn btn-gold welcome-card-btn" data-action="welcome-play">
-              <strong>${SVG_ICONS.golfer} Play Course Now</strong>
-              <span>Tee off on your current layout &amp; earn Pro Skill XP.</span>
-            </button>
-            <button class="btn btn-danger welcome-card-btn" data-action="new-resort">
-              <strong>${SVG_ICONS.sprout} New Generated Resort</strong>
-              <span>Generate a fresh scenic course with ready-to-play holes.</span>
-            </button>
-            <button class="btn welcome-card-btn" data-action="new-blank-resort">
-              <strong>${SVG_ICONS.blank} Blank Canvas</strong>
-              <span>Start from untouched countryside &amp; sculpt from scratch.</span>
-            </button>
+        <div class="modal-card welcome-hero">
+          <div class="welcome-banner">
+            ${renderWelcomeBannerSvg(activeTheme)}
+            <div class="welcome-banner-scrim"></div>
+            <div class="welcome-banner-bar">
+              <span class="welcome-status-pill">${escapeHtml(biomeName)} &bull; ${state.holes.length}H &bull; ${state.economy.courseRating.toFixed(1)}&#9733; &bull; $${state.economy.cash.toLocaleString()}</span>
+              <div class="welcome-theme-dots" role="group" aria-label="UI Theme">${themeDotsHtml}</div>
+            </div>
+            <div class="welcome-hero-lockup">
+              <div class="welcome-crest-badge">${SVG_ICONS.crest}</div>
+              <h2 class="welcome-title">Cozy Golf</h2>
+              <p class="welcome-eyebrow">Resort Designer &amp; Championship Sim</p>
+            </div>
           </div>
-          <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:6px">
-            <button class="btn btn-primary" style="padding:8px 16px" data-action="start-tutorial">${SVG_ICONS.tutorial} Interactive Tutorial${isTutorialDonePref() ? ' (Replay)' : ' (Start Here)'}</button>
-            ${hasAnySave() ? `<button class="btn" style="padding:8px 16px" data-action="load-local">${SVG_ICONS.folder} Resume Saved Resort</button>` : ''}
+          <div class="welcome-body">
+            <p class="welcome-subtitle">
+              Sculpt rolling fairways, craft signature holes, manage a thriving 5-star country club, and tee off across championship tours.
+            </p>
+            <div class="welcome-primary-row">
+              <button class="btn btn-primary welcome-card-btn welcome-card-primary" data-action="close-modal">
+                <span class="welcome-card-icon">${SVG_ICONS.crest}</span>
+                <span class="welcome-card-copy">
+                  <strong>Continue Resort</strong>
+                  <span>Resume ${escapeHtml(state.courseName)} (${state.holes.length} holes)</span>
+                </span>
+                <span class="welcome-card-arrow" aria-hidden="true">&#8594;</span>
+              </button>
+              <button class="btn btn-gold welcome-card-btn welcome-card-gold" data-action="welcome-play">
+                <span class="welcome-card-icon">${SVG_ICONS.golfer}</span>
+                <span class="welcome-card-copy">
+                  <strong>Play Course Now</strong>
+                  <span>Tee off &amp; earn Pro Skill XP</span>
+                </span>
+                <span class="welcome-card-arrow" aria-hidden="true">&#8594;</span>
+              </button>
+            </div>
+            <div class="welcome-secondary-row${hasSave ? ' has-save' : ''}">
+              <button class="btn welcome-mini-btn welcome-mini-accent" data-action="start-tutorial">
+                ${SVG_ICONS.tutorial}
+                <strong>Tutorial</strong>
+                <span class="welcome-mini-tag">${tutorialDone ? 'Replay' : 'Start Here'}</span>
+              </button>
+              <button class="btn welcome-mini-btn" data-action="new-resort">
+                ${SVG_ICONS.sprout}
+                <strong>New Resort</strong>
+                <span>Fresh generated holes</span>
+              </button>
+              <button class="btn welcome-mini-btn" data-action="new-blank-resort">
+                ${SVG_ICONS.blank}
+                <strong>Blank Canvas</strong>
+                <span>Build from scratch</span>
+              </button>
+              ${
+                hasSave
+                  ? `<button class="btn welcome-mini-btn" data-action="load-local">
+                      ${SVG_ICONS.folder}
+                      <strong>Load Save</strong>
+                      <span>Resume saved slot</span>
+                    </button>`
+                  : ''
+              }
+            </div>
+            <div class="welcome-shortcuts">${shortcutsHtml}</div>
           </div>
-          <div class="welcome-shortcuts">${shortcutsHtml}</div>
         </div>
       </div>
     `);

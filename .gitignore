@@ -16,3 +16,7 @@ original*
 node_modules/
 .env
 dist/
+
+# Allow showcase screenshots for the README
+!screenshots/
+!screenshots/*.png

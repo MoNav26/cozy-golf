@@ -1137,5 +1137,27 @@
 </style>
 <a id="mos-support-pill" href="https://naveed62.gumroad.com/l/tfftjm" target="_blank" rel="noopener" title="Support Mo's Arcade on Gumroad" aria-label="Support Mo's Arcade on Gumroad">&#9733; Support &nearr;</a>
 <!-- /MOS-SUPPORT-BADGE -->
+
+<!-- MOS-VISITS-BADGE -->
+<style>
+#mos-visits-pill{position:fixed;bottom:10px;left:226px;z-index:2147483000;display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border-radius:999px;background:rgba(7,9,18,.72);border:1px solid rgba(62,224,255,.38);color:#c8f4ff;font:600 11px/1 system-ui,-apple-system,sans-serif;letter-spacing:.03em;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 4px 14px rgba(0,0,0,.4);opacity:.82;pointer-events:none;user-select:none}
+#mos-visits-pill svg{width:12px;height:12px;flex:none;color:#3ee0ff}
+@media(max-width:520px){#mos-visits-pill{bottom:8px;left:198px;padding:5px 8px;font-size:10px}#mos-visits-pill svg{width:10px;height:10px}}
+</style>
+<span id="mos-visits-pill" title="Total visits" aria-label="Total visits"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/></svg><b id="mos-visits-num">&mdash;</b></span>
+<script>
+(function(){
+  var key='cab-cozy-golf',sk='mosVis_'+key,ck='mosVisCache_'+key,el=document.getElementById('mos-visits-num');
+  var fmt=function(n){return typeof n!=='number'||isNaN(n)?'—':n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e3?(n/1e3).toFixed(1)+'K':String(n)};
+  var cached=0;try{cached=parseInt(localStorage.getItem(ck)||'0',10)||0;if(cached>0&&el)el.textContent=fmt(cached)}catch(e){}
+  if(location.protocol==='file:')return;
+  var mode='hit';try{if(sessionStorage.getItem(sk))mode='get';else sessionStorage.setItem(sk,'1')}catch(e){}
+  fetch('https://abacus.jasoncameron.dev/'+mode+'/monav26-mos-arcade/'+key,{cache:'no-store'})
+    .then(function(r){return r.ok?r.json():null})
+    .then(function(d){if(d&&typeof d.value==='number'){var v=Math.max(cached,d.value);if(el)el.textContent=fmt(v);try{localStorage.setItem(ck,String(v))}catch(e){}}})
+    .catch(function(){});
+})();
+</script>
+<!-- /MOS-VISITS-BADGE -->
 </body>
 </html>

@@ -1173,7 +1173,7 @@
   var key='cab-cozy-golf',sk='mosVis_'+key,ck='mosVisCache_'+key,el=document.getElementById('mos-visits-num');
   var fmt=function(n){return typeof n!=='number'||isNaN(n)?'—':n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e3?(n/1e3).toFixed(1)+'K':String(n)};
   var cached=0;try{cached=parseInt(localStorage.getItem(ck)||'0',10)||0;if(cached>0&&el)el.textContent=fmt(cached)}catch(e){}
-  if(location.protocol==='file:')return;
+  if(location.protocol==='file:'||/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname))return;
   var mode='hit';try{if(sessionStorage.getItem(sk))mode='get';else sessionStorage.setItem(sk,'1')}catch(e){}
   fetch('https://abacus.jasoncameron.dev/'+mode+'/monav26-mos-arcade/'+key,{cache:'no-store'})
     .then(function(r){return r.ok?r.json():null})
